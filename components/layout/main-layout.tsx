@@ -1,12 +1,14 @@
 "use client";
 import { useState } from "react";
+import { useSession } from "next-auth/react";
 import DynamicSidebar from "./dynamic-sidebar";
-// import { auth } from "@/auth"; // Removed: not used here
 
-// NOTE: If you need session/auth logic, handle it in a parent layout or pass as props.
 export function MainLayout({ children }: { children: React.ReactNode }) {
-  // const isAuthorized = ... // Get from props or context if needed
-  const isAuthorized = true; // TEMP: Remove this and restore real logic as needed
+  const { data: session, status } = useSession();
+  const accessLevel = session?.user?.accessLevel;
+  const isAuthorized =
+    status === "authenticated" &&
+    (accessLevel === "admin" || accessLevel === "active");
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
 

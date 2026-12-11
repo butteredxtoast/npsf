@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSidebar, setSidebar } from "@/lib/sidebar";
+import { requireAdmin } from "@/lib/auth-guards";
 
 export async function POST(req: NextRequest) {
+  const { response } = await requireAdmin();
+  if (response) return response;
+
   const { categoryId, updates } = await req.json();
   if (!categoryId || !updates) {
     return NextResponse.json({ error: "Missing categoryId or updates" }, { status: 400 });

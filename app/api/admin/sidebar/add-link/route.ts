@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSidebar, setSidebar } from "@/lib/sidebar";
 import type { SidebarLink } from "@/types/sidebar";
+import { requireAdmin } from "@/lib/auth-guards";
 
 export async function POST(req: NextRequest) {
+  const { response } = await requireAdmin();
+  if (response) return response;
+
   const { categoryId, link } = await req.json();
   if (!categoryId || !link) {
     return NextResponse.json({ error: "Missing categoryId or link" }, { status: 400 });

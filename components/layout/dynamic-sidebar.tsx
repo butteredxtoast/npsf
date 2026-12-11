@@ -20,21 +20,32 @@ interface DynamicSidebarProps {
 }
 
 export default function DynamicSidebar({ className }: DynamicSidebarProps) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const { data: session, status } = useSession();
+  const user = session?.user;
+  const accessLevel = user?.accessLevel;
+  const isAuthorized =
+    status === "authenticated" &&
+    (accessLevel === "admin" || accessLevel === "active");
+  const isAdmin = accessLevel === "admin";
+
   const { data, error, isLoading } = useQuery({
     queryKey: ["sidebar"],
     queryFn: async () => {
       const res = await fetch("/api/admin/sidebar/get");
       const json = await res.json();
-      if (json.error) throw new Error(json.error);
+      if (!res.ok || json.error) {
+        throw new Error(json.error || `Failed to load sidebar (${res.status})`);
+      }
       return json.data;
     },
+    enabled: isAuthorized,
     staleTime: 0,
   });
 
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const { data: session } = useSession();
-  const user = session?.user;
-  const isAdmin = user?.accessLevel === "admin";
+  if (!isAuthorized) {
+    return null;
+  }
 
   const categories: SidebarCategory[] = data?.categories ?? [];
 

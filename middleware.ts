@@ -8,6 +8,8 @@ export const config = {
   matcher: [
     "/dashboard/:path*",
     "/admin/:path*",
+    "/kv-test/:path*",
+    "/sidebar-test/:path*",
   ],
 };
 
@@ -18,10 +20,21 @@ export default auth((req) => {
   // User is logged in, check access level
   const userAccessLevel = sessionToken?.user?.accessLevel as AccessLevel | null | undefined;
 
-  if (userAccessLevel !== 'admin' && userAccessLevel !== 'active') {
+  const isAdminOnlyRoute =
+    requestedPath.startsWith("/admin") ||
+    requestedPath.startsWith("/kv-test") ||
+    requestedPath.startsWith("/sidebar-test");
+
+  if (isAdminOnlyRoute && userAccessLevel !== "admin") {
+    const rootUrl = new URL("/", req.url);
+    rootUrl.searchParams.set("error", "unauthorized");
+    return NextResponse.redirect(rootUrl);
+  }
+
+  if (userAccessLevel !== "admin" && userAccessLevel !== "active") {
     // Redirect to / with error query param
-    const rootUrl = new URL('/', req.url);
-    rootUrl.searchParams.set('error', 'unauthorized');
+    const rootUrl = new URL("/", req.url);
+    rootUrl.searchParams.set("error", "unauthorized");
     return NextResponse.redirect(rootUrl);
   }
 
