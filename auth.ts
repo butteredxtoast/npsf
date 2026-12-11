@@ -47,6 +47,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (!user?.email) {
         return false; // Deny sign-in if no email
       }
+      if (account?.provider === "google" && profile?.email_verified !== true) {
+        return false; // Require verified email from Google
+      }
       // Check if user exists in our KV store
       const { data: existingUserData, error: fetchError } = await getUserData(user.email);
       if (fetchError) {
@@ -63,7 +66,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           return false; // Deny sign-in
         }
       } else {
-        return true;
+        return existingUserData.accessLevel === "admin" || existingUserData.accessLevel === "active";
       }
     },
 

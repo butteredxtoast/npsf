@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import Image from "next/image";
 import { useQuery } from "@tanstack/react-query";
+import { sanitizeHref } from "@/lib/utils";
 
 interface DynamicSidebarProps {
   className?: string;
@@ -102,7 +103,7 @@ export default function DynamicSidebar({ className }: DynamicSidebarProps) {
                   cat.links.map((link) => (
                     <a
                       key={link.id}
-                      href={link.url}
+                      href={sanitizeHref(link.url)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="block px-2 py-1 rounded hover:bg-accent hover:text-accent-foreground transition text-sm"

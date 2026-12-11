@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useDrag, useDrop } from "react-dnd";
 import { ItemTypes } from "@/types/dnd";
+import { sanitizeHref } from "@/lib/utils";
 
 export default function SidebarManagementClient() {
   const queryClient = useQueryClient();
@@ -301,7 +302,7 @@ export default function SidebarManagementClient() {
       <li ref={ref} className="flex justify-between items-center py-1" style={{ opacity: isDragging ? 0.5 : 1 }}>
         <span className="cursor-move">
           <a
-            href={link.url}
+            href={sanitizeHref(link.url)}
             target="_blank"
             rel="noopener noreferrer"
             className="underline hover:text-primary transition-colors"

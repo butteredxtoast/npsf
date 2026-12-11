@@ -30,8 +30,7 @@ export async function kvGet<T>(key: string): Promise<{ data: T | null; error: st
     return { data, error: null };
   } catch (err) {
     console.error(`Error during Vercel KV get for key '${key}':`, err);
-    const errorMessage = err instanceof Error ? err.message : "An unknown KV error occurred";
-    return { data: null, error: errorMessage };
+    return { data: null, error: "A storage error occurred" };
   }
 }
 
@@ -44,8 +43,7 @@ export async function kvSet<T>(key: string, value: T): Promise<{ data: "OK" | nu
     return { data: "OK", error: null };
   } catch (err) {
     console.error(`Error during Vercel KV set for key '${key}':`, err);
-    const errorMessage = err instanceof Error ? err.message : "An unknown KV error occurred";
-    return { data: null, error: errorMessage };
+    return { data: null, error: "A storage error occurred" };
   }
 }
 
@@ -59,8 +57,7 @@ export async function kvJsonMerge<T extends object>(key: string, value: Partial<
     return { data, error: null };
   } catch (err) {
     console.error(`Error during Vercel KV json.merge for key '${key}':`, err);
-    const errorMessage = err instanceof Error ? err.message : "An unknown KV error occurred";
-    return { data: null, error: errorMessage };
+    return { data: null, error: "A storage error occurred" };
   }
 }
 
@@ -73,8 +70,7 @@ export async function kvDel(key: string | string[]): Promise<{ data: number | nu
         return { data, error: null };
     } catch (err) {
         console.error(`Error during Vercel KV del for key(s) '${keysToDelete.join(', ')}':`, err);
-        const errorMessage = err instanceof Error ? err.message : "An unknown KV error occurred";
-        return { data: null, error: errorMessage };
+        return { data: null, error: "A storage error occurred" };
     }
 }
 
@@ -87,8 +83,7 @@ export async function kvExists(key: string | string[]): Promise<{ data: number |
         return { data, error: null };
     } catch (err) {
         console.error(`Error during Vercel KV exists for key(s) '${keysToCheck.join(', ')}':`, err);
-        const errorMessage = err instanceof Error ? err.message : "An unknown KV error occurred";
-        return { data: null, error: errorMessage };
+        return { data: null, error: "A storage error occurred" };
     }
 }
 
@@ -101,8 +96,7 @@ export async function kvSmembers(key: string): Promise<{ data: string[] | null; 
         return { data, error: null };
     } catch (err) {
         console.error(`Error during Vercel KV smembers for key '${key}':`, err);
-        const errorMessage = err instanceof Error ? err.message : "An unknown KV error occurred";
-        return { data: null, error: errorMessage };
+        return { data: null, error: "A storage error occurred" };
     }
 }
 
@@ -115,8 +109,7 @@ export async function kvSadd(key: string, members: string | string[]): Promise<{
         return { data, error: null };
     } catch (err) {
         console.error(`Error during Vercel KV sadd for key '${key}':`, err);
-        const errorMessage = err instanceof Error ? err.message : "An unknown KV error occurred";
-        return { data: null, error: errorMessage };
+        return { data: null, error: "A storage error occurred" };
     }
 }
 
@@ -129,7 +122,6 @@ export async function kvSrem(key: string, members: string | string[]): Promise<{
         return { data, error: null };
     } catch (err) {
         console.error(`Error during Vercel KV srem for key '${key}':`, err);
-        const errorMessage = err instanceof Error ? err.message : "An unknown KV error occurred";
-        return { data: null, error: errorMessage };
+        return { data: null, error: "A storage error occurred" };
     }
 } 
