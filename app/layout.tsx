@@ -1,19 +1,64 @@
-import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { JetBrains_Mono, Poppins } from "next/font/google";
 import "./globals.css";
-import { cn } from "@/lib/utils";
-import ReactQueryProvider from "@/components/ReactQueryProvider";
-import { ThemeProvider } from "@/components/layout/theme-provider";
-import { MainLayout } from "@/components/layout/main-layout";
-import AuthProvider from "@/components/auth/auth-provider";
-import Head from "next/head";
+import { ThemeProvider } from "@/components/ThemeProvider";
+import { ChallengeProvider } from "@/components/ChallengeContext";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
+const poppins = Poppins({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-poppins",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
-  title: "NPSF Info",
-  description: "Website for all things NPSF",
+  title: "NPSF Legcember | December Leg Challenge",
+  description:
+    "31-day December lower-body fitness challenge for the San Francisco running crew (NPSF).",
+  manifest: "/manifest.json",
+  icons: {
+    icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
+    apple: [{ url: "/favicon.svg" }],
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Legcember",
+  },
 };
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F6F5F1" },
+    { media: "(prefers-color-scheme: dark)", color: "#09090B" },
+  ],
+};
+
+const themeInitScript = `
+(function() {
+  try {
+    var saved = localStorage.getItem('npsf_legcember_theme');
+    if (saved === 'light') {
+      document.documentElement.classList.remove('dark');
+    } else {
+      document.documentElement.classList.add('dark');
+    }
+  } catch (e) {
+    document.documentElement.classList.add('dark');
+  }
+})();
+`;
 
 export default function RootLayout({
   children,
@@ -21,29 +66,18 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <Head>
-        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-        <link rel="alternate icon" type="image/x-icon" href="/favicon.ico" />
-      </Head>
-      <body
-        className={cn(
-          "min-h-screen bg-background font-sans antialiased",
-          inter.variable
-        )}
-      >
-        <AuthProvider>
-          <ThemeProvider
-            attribute="class"
-            defaultTheme="system"
-            enableSystem
-            disableTransitionOnChange
-          >
-            <ReactQueryProvider>
-              <MainLayout>{children}</MainLayout>
-            </ReactQueryProvider>
-          </ThemeProvider>
-        </AuthProvider>
+    <html
+      lang="en"
+      className={`${poppins.variable} ${jetbrainsMono.variable} dark`}
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className="bg-alabaster dark:bg-asphalt text-zinc-900 dark:text-white font-sans min-h-screen antialiased transition-colors duration-300">
+        <ThemeProvider>
+          <ChallengeProvider>{children}</ChallengeProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

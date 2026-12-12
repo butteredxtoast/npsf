@@ -1,0 +1,313 @@
+"use client";
+
+import React, { useCallback, useRef, useState } from "react";
+import confetti from "canvas-confetti";
+import {
+  CalendarDays,
+  CheckCircle,
+  Dumbbell,
+  History,
+  Trophy,
+} from "lucide-react";
+import { useChallenge } from "./ChallengeContext";
+import { OnboardingFlow } from "./OnboardingFlow";
+import { AppHeader } from "./AppHeader";
+import { OverviewStats } from "./OverviewStats";
+import { SwipeableWorkoutCard } from "./SwipeableWorkoutCard";
+import { EditWorkoutModal } from "./EditWorkoutModal";
+import { CalendarView } from "./CalendarView";
+import { LeaderboardView } from "./LeaderboardView";
+import { ProfileModal } from "./ProfileModal";
+import {
+  getCompletedValue,
+  getWorkoutForDay,
+  isDayComplete,
+} from "@/lib/schedule";
+import type { AppTab } from "@/types/legcember";
+
+export function LegcemberApp() {
+  const {
+    isReady,
+    isFirebaseMode,
+    profile,
+    progress,
+    todayDay,
+    stats,
+    leaderboard,
+    userRank,
+    setDayProgress,
+  } = useChallenge();
+
+  const [activeTab, setActiveTab] = useState<AppTab>("today");
+  const [selectedDay, setSelectedDay] = useState<number>(todayDay);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+    }, 2200);
+  }, []);
+
+  const triggerCelebration = useCallback(() => {
+    const isDark = document.documentElement.classList.contains("dark");
+    confetti({
+      particleCount: 55,
+      spread: 65,
+      origin: { y: 0.65 },
+      colors: isDark
+        ? ["#BEF264", "#FB7185", "#FFFFFF"]
+        : ["#C0392B", "#0D9488", "#F59E0B"],
+    });
+  }, []);
+
+  if (!isReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-alabaster dark:bg-asphalt">
+        <div className="w-8 h-8 rounded-full border-2 border-rust dark:border-volt border-t-transparent animate-spin" />
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return <OnboardingFlow />;
+  }
+
+  const selectedWorkout = getWorkoutForDay(selectedDay);
+  const selectedCompleted = getCompletedValue(progress, selectedDay);
+
+  const scrollMainToTop = () => {
+    mainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const goToToday = () => {
+    setSelectedDay(todayDay);
+    setActiveTab("today");
+    scrollMainToTop();
+  };
+
+  const handleOpenDayFromCalendar = (day: number) => {
+    setSelectedDay(day);
+    setActiveTab("today");
+    scrollMainToTop();
+  };
+
+  const handleCompleteSelected = () => {
+    const alreadyDone = isDayComplete(progress, selectedDay);
+    setDayProgress(selectedDay, selectedWorkout.target);
+    if (!alreadyDone) {
+      triggerCelebration();
+      showToast(`Day ${selectedDay} complete! Crushed it!`);
+    } else {
+      showToast(`Day ${selectedDay} already complete!`);
+    }
+  };
+
+  const handleResetSelected = () => {
+    setDayProgress(selectedDay, 0);
+    showToast(`Day ${selectedDay} reset to 0 ${selectedWorkout.unit}`);
+  };
+
+  const handleQuickAdd = (amount: number) => {
+    const next = Math.min(selectedWorkout.target, selectedCompleted + amount);
+    const wasDone = isDayComplete(progress, selectedDay);
+    setDayProgress(selectedDay, next);
+    if (next >= selectedWorkout.target && !wasDone) {
+      triggerCelebration();
+      showToast(`Day ${selectedDay} complete!`);
+    } else {
+      showToast(`Added +${amount} ${selectedWorkout.unit}`);
+    }
+  };
+
+  const handleSaveModal = (val: number) => {
+    const wasDone = isDayComplete(progress, selectedDay);
+    setDayProgress(selectedDay, val);
+    setIsEditModalOpen(false);
+    if (val >= selectedWorkout.target && !wasDone) {
+      triggerCelebration();
+      showToast(`Day ${selectedDay} complete!`);
+    } else {
+      showToast(
+        `Saved ${val} / ${selectedWorkout.target} ${selectedWorkout.unit}`
+      );
+    }
+  };
+
+  const switchTab = (tab: AppTab) => {
+    setActiveTab(tab);
+    scrollMainToTop();
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-between bg-alabaster dark:bg-asphalt transition-colors duration-300">
+      <div className="w-full max-w-md min-h-screen bg-alabaster dark:bg-asphalt flex flex-col relative shadow-2xl border-x border-stone-200/80 dark:border-zinc-800/80 transition-colors duration-300">
+        <AppHeader
+          onBrandClick={goToToday}
+          showProfileButton
+          onProfileClick={() => setIsProfileModalOpen(true)}
+          isLocalMode={!isFirebaseMode}
+        />
+
+        <main
+          ref={mainRef}
+          className="flex-1 px-5 pt-7 pb-32 overflow-y-auto no-scrollbar"
+        >
+          {activeTab === "today" && (
+            <section className="space-y-6">
+              <OverviewStats
+                profile={profile}
+                progress={progress}
+                todayDay={todayDay}
+                selectedDay={selectedDay}
+                stats={stats}
+                userRank={userRank}
+                onSelectDay={(day) => setSelectedDay(day)}
+                onSwitchTab={switchTab}
+              />
+
+              <SwipeableWorkoutCard
+                workout={selectedWorkout}
+                completed={selectedCompleted}
+                todayDay={todayDay}
+                onComplete={handleCompleteSelected}
+                onReset={handleResetSelected}
+                onQuickAdd={handleQuickAdd}
+                onOpenModal={() => setIsEditModalOpen(true)}
+                onJumpToToday={goToToday}
+              />
+
+              {stats.incompletePastDays > 0 && (
+                <div className="bg-rust/10 dark:bg-coral/10 rounded-[11px] p-4 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-[8px] bg-rust/15 dark:bg-coral/20 flex items-center justify-center shrink-0">
+                      <History className="w-5 h-5 text-rust dark:text-coral" />
+                    </div>
+                    <div>
+                      <p className="font-display text-sm font-semibold text-zinc-900 dark:text-white leading-snug">
+                        {stats.incompletePastDays} Past Workout
+                        {stats.incompletePastDays > 1 ? "s" : ""} Incomplete
+                      </p>
+                      <p className="text-xs font-normal text-stone-600 dark:text-zinc-400 leading-normal">
+                        Tap to catch up on missed days
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchTab("calendar")}
+                    className="px-3.5 py-1.5 rounded-full bg-rust dark:bg-coral text-white dark:text-zinc-950 font-mono font-bold text-xs shrink-0 hover:opacity-90 transition cursor-pointer"
+                  >
+                    VIEW
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "calendar" && (
+            <CalendarView
+              progress={progress}
+              todayDay={todayDay}
+              onOpenDay={handleOpenDayFromCalendar}
+            />
+          )}
+
+          {activeTab === "leaderboard" && (
+            <LeaderboardView
+              entries={leaderboard}
+              isFirebaseMode={isFirebaseMode}
+            />
+          )}
+        </main>
+
+        {/* Bottom Navigation Bar */}
+        <nav className="fixed bottom-0 w-full max-w-md bg-alabaster/95 dark:bg-asphalt/95 backdrop-blur-md border-t border-stone-200 dark:border-zinc-800/90 px-4 py-3 grid grid-cols-3 items-center z-30 transition-colors duration-300">
+          <button
+            type="button"
+            onClick={goToToday}
+            className={`flex flex-col items-center gap-1 transition cursor-pointer ${
+              activeTab === "today"
+                ? "text-rust dark:text-volt"
+                : "text-stone-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+            }`}
+          >
+            <Dumbbell className="w-5 h-5" />
+            <span className="font-display text-[11px] font-semibold tracking-wide">
+              Today
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchTab("calendar")}
+            className={`flex flex-col items-center gap-1 transition relative cursor-pointer ${
+              activeTab === "calendar"
+                ? "text-rust dark:text-volt"
+                : "text-stone-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+            }`}
+          >
+            <CalendarDays className="w-5 h-5" />
+            <span className="font-display text-[11px] font-semibold tracking-wide">
+              Month
+            </span>
+            {stats.incompletePastDays > 0 && (
+              <span className="absolute -top-0.5 right-6 w-2 h-2 rounded-full bg-rust dark:bg-coral" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchTab("leaderboard")}
+            className={`flex flex-col items-center gap-1 transition cursor-pointer ${
+              activeTab === "leaderboard"
+                ? "text-rust dark:text-volt"
+                : "text-stone-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+            }`}
+          >
+            <Trophy className="w-5 h-5" />
+            <span className="font-display text-[11px] font-semibold tracking-wide">
+              Leaderboard
+            </span>
+          </button>
+        </nav>
+
+        {/* Partial Reps / Hold Timer / Snake Modal */}
+        {isEditModalOpen && (
+          <EditWorkoutModal
+            workout={selectedWorkout}
+            initialCompleted={selectedCompleted}
+            onSave={handleSaveModal}
+            onClose={() => setIsEditModalOpen(false)}
+            onNotify={showToast}
+          />
+        )}
+
+        {/* Profile Edit / Sign Out Modal */}
+        {isProfileModalOpen && (
+          <ProfileModal
+            profile={profile}
+            onClose={() => setIsProfileModalOpen(false)}
+            onSaved={showToast}
+          />
+        )}
+
+        {/* Toast Notification */}
+        <div
+          className={`fixed top-20 left-1/2 -translate-x-1/2 bg-zinc-900 dark:bg-zinc-800 text-white px-4 py-2.5 rounded-full shadow-xl font-mono text-xs font-semibold flex items-center gap-2 pointer-events-none transition-all duration-300 z-50 whitespace-nowrap ${
+            toastMessage ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2"
+          }`}
+        >
+          <CheckCircle className="w-4 h-4 text-teal dark:text-volt shrink-0" />
+          <span>{toastMessage}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
