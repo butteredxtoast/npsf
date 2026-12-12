@@ -26,7 +26,6 @@ export const STORAGE_KEYS = {
   PROGRESS: "legember_progress_v2",
   SNAKE_HIGH_SCORE: "npsf_snake_high_score",
   SNAKE_GAMES_PLAYED: "npsf_snake_games_played",
-  EMAIL_LINK_PENDING: "npsf_legcember_email_for_signin",
 } as const;
 
 const PARTICIPANTS_COLLECTION = `challenges/${CHALLENGE_YEAR}/participants`;

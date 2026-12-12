@@ -12,7 +12,7 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000).
 
 - **Local Preview Mode**: If `NEXT_PUBLIC_FIREBASE_*` environment variables are not set, the app runs automatically in Local-First mode using `localStorage` with live local scoring against sample crewmates.
-- **Firebase Mode**: Copy `.env.example` to `.env.local` and populate your Firebase Web App credentials to enable Google Sign-In, Email/Password & Magic Link auth, and real-time Firestore leaderboard sync.
+- **Firebase Mode**: Copy `.env.example` to `.env.local` and populate your Firebase Web App credentials to enable Google Sign-In and real-time Firestore leaderboard sync.
 
 ## Tech Stack
 

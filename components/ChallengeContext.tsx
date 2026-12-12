@@ -9,12 +9,7 @@ import React, {
   useState,
 } from "react";
 import {
-  createUserWithEmailAndPassword,
-  isSignInWithEmailLink,
   onAuthStateChanged,
-  sendSignInLinkToEmail,
-  signInWithEmailAndPassword,
-  signInWithEmailLink,
   signInWithPopup,
   signOut as firebaseSignOut,
   type User,
@@ -32,7 +27,6 @@ import {
   loadLocalProgress,
   saveLocalProfile,
   saveLocalProgress,
-  STORAGE_KEYS,
   subscribeToLeaderboard,
   upsertParticipantToFirestore,
 } from "@/lib/storage";
@@ -70,9 +64,6 @@ interface ChallengeContextValue {
   userRank: number | null;
   syncStatus: "idle" | "syncing" | "synced" | "error";
   signInWithGoogle: () => Promise<boolean>;
-  signInWithEmail: (email: string, password: string) => Promise<boolean>;
-  signUpWithEmail: (email: string, password: string) => Promise<boolean>;
-  sendMagicLink: (email: string) => Promise<boolean>;
   signOut: () => Promise<void>;
   saveProfile: (input: ProfileInput) => Promise<ParticipantProfile>;
   setDayProgress: (day: number, value: number) => void;
@@ -90,22 +81,14 @@ function friendlyAuthError(err: unknown): string {
   switch (code) {
     case "auth/popup-closed-by-user":
       return "Sign-in popup was closed before finishing.";
-    case "auth/invalid-credential":
-    case "auth/wrong-password":
-    case "auth/user-not-found":
-      return "Invalid email or password. Try again or create an account.";
-    case "auth/email-already-in-use":
-      return "An account with this email already exists. Try signing in instead.";
-    case "auth/weak-password":
-      return "Password should be at least 6 characters.";
-    case "auth/invalid-email":
-      return "Please enter a valid email address.";
+    case "auth/popup-blocked":
+      return "Sign-in popup was blocked by your browser. Please allow popups and try again.";
     case "auth/operation-not-allowed":
-      return "This sign-in method isn't enabled in Firebase Auth yet.";
+      return "Google Sign-In isn't enabled in Firebase Auth yet.";
     default:
       return err instanceof Error
         ? err.message
-        : "Authentication failed. Please try again.";
+        : "Google sign-in failed. Please try again.";
   }
 }
 
@@ -125,34 +108,9 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
 
   const todayDay = useMemo(() => getTodayChallengeDay(), []);
 
-  // Complete email-link sign-in if the user returned via magic link
-  useEffect(() => {
-    if (!firebaseEnabled) return;
-    const auth = getFirebaseAuth();
-    if (!auth || typeof window === "undefined") return;
-
-    if (isSignInWithEmailLink(auth, window.location.href)) {
-      let email = window.localStorage.getItem(STORAGE_KEYS.EMAIL_LINK_PENDING);
-      if (!email) {
-        email = window.prompt("Confirm your email address to complete sign-in:");
-      }
-      if (email) {
-        signInWithEmailLink(auth, email, window.location.href)
-          .then(() => {
-            window.localStorage.removeItem(STORAGE_KEYS.EMAIL_LINK_PENDING);
-            window.history.replaceState({}, document.title, window.location.pathname);
-          })
-          .catch((err) => {
-            setAuthError(friendlyAuthError(err));
-          });
-      }
-    }
-  }, [firebaseEnabled]);
-
   // Initialize auth & profile state
   useEffect(() => {
     if (!firebaseEnabled) {
-      // Local-first mode (no Firebase env vars yet)
       const localProfile = loadLocalProfile();
       const localProgress = loadLocalProgress();
       setProfile(localProfile);
@@ -251,49 +209,6 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     try {
       await signInWithPopup(auth, createGoogleProvider());
-      return true;
-    } catch (err) {
-      setAuthError(friendlyAuthError(err));
-      return false;
-    }
-  }, []);
-
-  const signInWithEmail = useCallback(async (email: string, password: string) => {
-    const auth = getFirebaseAuth();
-    if (!auth) return false;
-    setAuthError(null);
-    try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
-      return true;
-    } catch (err) {
-      setAuthError(friendlyAuthError(err));
-      return false;
-    }
-  }, []);
-
-  const signUpWithEmail = useCallback(async (email: string, password: string) => {
-    const auth = getFirebaseAuth();
-    if (!auth) return false;
-    setAuthError(null);
-    try {
-      await createUserWithEmailAndPassword(auth, email.trim(), password);
-      return true;
-    } catch (err) {
-      setAuthError(friendlyAuthError(err));
-      return false;
-    }
-  }, []);
-
-  const sendMagicLink = useCallback(async (email: string) => {
-    const auth = getFirebaseAuth();
-    if (!auth || typeof window === "undefined") return false;
-    setAuthError(null);
-    try {
-      await sendSignInLinkToEmail(auth, email.trim(), {
-        url: window.location.origin,
-        handleCodeInApp: true,
-      });
-      window.localStorage.setItem(STORAGE_KEYS.EMAIL_LINK_PENDING, email.trim());
       return true;
     } catch (err) {
       setAuthError(friendlyAuthError(err));
@@ -405,9 +320,6 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
         userRank,
         syncStatus,
         signInWithGoogle,
-        signInWithEmail,
-        signUpWithEmail,
-        sendMagicLink,
         signOut,
         saveProfile,
         setDayProgress,
