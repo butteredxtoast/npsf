@@ -20,14 +20,15 @@ import {
   isFirebaseConfigured,
 } from "@/lib/firebase";
 import {
-  buildLocalLeaderboard,
+  clearLocalUserCache,
   fetchParticipantFromFirestore,
-  generateLocalUserId,
-  loadLocalProfile,
-  loadLocalProgress,
-  saveLocalProfile,
-  saveLocalProgress,
+  fetchUserAccount,
+  loadCachedProfile,
+  loadCachedProgress,
+  saveCachedProfile,
+  saveCachedProgress,
   subscribeToLeaderboard,
+  unlockCrewAccessWithPasscode,
   upsertParticipantToFirestore,
 } from "@/lib/storage";
 import {
@@ -41,6 +42,7 @@ import type {
   ParticipantProfile,
   ParticipantStats,
   ProgressMap,
+  UserAccount,
 } from "@/types/legcember";
 
 export interface ProfileInput {
@@ -54,6 +56,9 @@ interface ChallengeContextValue {
   isReady: boolean;
   isFirebaseMode: boolean;
   authUser: User | null;
+  userAccount: UserAccount | null;
+  isCrewApproved: boolean;
+  isAdmin: boolean;
   authError: string | null;
   clearAuthError: () => void;
   profile: ParticipantProfile | null;
@@ -64,21 +69,24 @@ interface ChallengeContextValue {
   userRank: number | null;
   syncStatus: "idle" | "syncing" | "synced" | "error";
   signInWithGoogle: () => Promise<boolean>;
+  submitCrewPasscode: (
+    passcode: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<void>;
   saveProfile: (input: ProfileInput) => Promise<ParticipantProfile>;
   setDayProgress: (day: number, value: number) => void;
-  resetLocalDemo: () => void;
 }
 
 const ChallengeContext = createContext<ChallengeContextValue | null>(null);
 
-function friendlyAuthError(err: unknown): string {
-  const code =
-    typeof err === "object" && err !== null && "code" in err
-      ? String((err as { code?: string }).code)
-      : "";
+function getFirebaseErrorCode(err: unknown): string {
+  return typeof err === "object" && err !== null && "code" in err
+    ? String((err as { code?: string }).code)
+    : "";
+}
 
-  switch (code) {
+function friendlyAuthError(err: unknown): string {
+  switch (getFirebaseErrorCode(err)) {
     case "auth/popup-closed-by-user":
       return "Sign-in popup was closed before finishing.";
     case "auth/popup-blocked":
@@ -96,25 +104,22 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
   const firebaseEnabled = isFirebaseConfigured();
   const [isReady, setIsReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [userAccount, setUserAccount] = useState<UserAccount | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [profile, setProfile] = useState<ParticipantProfile | null>(null);
   const [progress, setProgress] = useState<ProgressMap>({});
-  const [remoteLeaderboard, setRemoteLeaderboard] = useState<
-    LeaderboardEntry[]
-  >([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [syncStatus, setSyncStatus] = useState<
     "idle" | "syncing" | "synced" | "error"
   >("idle");
 
   const todayDay = useMemo(() => getTodayChallengeDay(), []);
+  const isAdmin = userAccount?.isAdmin === true;
+  const isCrewApproved = userAccount?.crewApproved === true || isAdmin;
 
-  // Initialize auth & profile state
+  // Hydrate auth, private user account, and public participant document
   useEffect(() => {
     if (!firebaseEnabled) {
-      const localProfile = loadLocalProfile();
-      const localProgress = loadLocalProgress();
-      setProfile(localProfile);
-      setProgress(localProgress);
       setIsReady(true);
       return;
     }
@@ -128,36 +133,52 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       setAuthUser(user);
       if (!user) {
+        setUserAccount(null);
         setProfile(null);
         setProgress({});
-        setRemoteLeaderboard([]);
+        setLeaderboard([]);
+        clearLocalUserCache();
         setIsReady(true);
         return;
       }
 
-      // Load local cache first for snappy render, then hydrate from Firestore
-      const cachedProfile = loadLocalProfile();
-      const cachedProgress = loadLocalProgress();
-      if (cachedProfile && cachedProfile.userId === user.uid) {
-        setProfile(cachedProfile);
-        setProgress(cachedProgress);
-      }
-
       try {
         setSyncStatus("syncing");
+        const account = await fetchUserAccount(user.uid);
+        setUserAccount(account);
+
+        if (!account || (!account.crewApproved && !account.isAdmin)) {
+          // User signed in with Google but hasn't entered the crew passcode yet
+          setProfile(null);
+          setProgress({});
+          setLeaderboard([]);
+          setSyncStatus("idle");
+          setIsReady(true);
+          return;
+        }
+
+        // Load per-UID client cache first for snappy render, then hydrate from Firestore
+        const cachedProfile = loadCachedProfile(user.uid);
+        const cachedProgress = loadCachedProgress(user.uid);
+        if (cachedProfile) {
+          setProfile(cachedProfile);
+          setProgress(cachedProgress);
+        }
+
         const remote = await fetchParticipantFromFirestore(user.uid);
         if (remote.profile) {
           setProfile(remote.profile);
           setProgress(remote.progress);
-          saveLocalProfile(remote.profile);
-          saveLocalProgress(remote.progress);
+          saveCachedProfile(remote.profile);
+          saveCachedProgress(remote.progress);
         } else {
           setProfile(null);
           setProgress({});
+          clearLocalUserCache();
         }
         setSyncStatus("synced");
       } catch (err) {
-        console.error("Failed to fetch Firestore participant:", err);
+        console.error("Failed to load user account or participant:", err);
         setSyncStatus("error");
       } finally {
         setIsReady(true);
@@ -167,31 +188,27 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
     return () => unsubAuth();
   }, [firebaseEnabled]);
 
-  // Subscribe to real-time Firestore leaderboard when authenticated
+  // Subscribe to real-time Firestore leaderboard ONLY when authenticated AND crew-approved
   useEffect(() => {
-    if (!firebaseEnabled || !authUser) return;
+    if (!firebaseEnabled || !authUser || !isCrewApproved) {
+      setLeaderboard([]);
+      return;
+    }
 
     const unsub = subscribeToLeaderboard(
       authUser.uid,
       todayDay,
-      (entries) => setRemoteLeaderboard(entries),
+      (entries) => setLeaderboard(entries),
       () => setSyncStatus("error")
     );
 
     return () => unsub();
-  }, [firebaseEnabled, authUser, todayDay]);
+  }, [firebaseEnabled, authUser, isCrewApproved, todayDay]);
 
   const stats = useMemo(
     () => calculateParticipantStats(progress, todayDay),
     [progress, todayDay]
   );
-
-  const leaderboard = useMemo(() => {
-    if (firebaseEnabled) {
-      return remoteLeaderboard;
-    }
-    return buildLocalLeaderboard(profile, progress, todayDay);
-  }, [firebaseEnabled, remoteLeaderboard, profile, progress, todayDay]);
 
   const userRank = useMemo(() => {
     if (!profile) return null;
@@ -216,35 +233,80 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const signOut = useCallback(async () => {
-    if (firebaseEnabled) {
-      const auth = getFirebaseAuth();
-      if (auth) {
-        await firebaseSignOut(auth);
+  const submitCrewPasscode = useCallback(
+    async (passcode: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!authUser) {
+        return { ok: false, error: "Please sign in with Google first." };
       }
+      if (!passcode.trim()) {
+        return { ok: false, error: "Enter the NPSF crew passcode." };
+      }
+
+      try {
+        setSyncStatus("syncing");
+        const account = await unlockCrewAccessWithPasscode(
+          authUser.uid,
+          authUser.email,
+          passcode
+        );
+        setUserAccount(account);
+
+        // Check if this user already had a participant record
+        const remote = await fetchParticipantFromFirestore(authUser.uid);
+        if (remote.profile) {
+          setProfile(remote.profile);
+          setProgress(remote.progress);
+          saveCachedProfile(remote.profile);
+          saveCachedProgress(remote.progress);
+        }
+        setSyncStatus("synced");
+        return { ok: true };
+      } catch (err) {
+        setSyncStatus("idle");
+        const code = getFirebaseErrorCode(err);
+        if (code === "permission-denied") {
+          return {
+            ok: false,
+            error:
+              "That passcode didn't match. Ask an NPSF captain for the crew password.",
+          };
+        }
+        return {
+          ok: false,
+          error: "Could not verify passcode right now. Please try again.",
+        };
+      }
+    },
+    [authUser]
+  );
+
+  const signOut = useCallback(async () => {
+    const auth = getFirebaseAuth();
+    if (auth) {
+      await firebaseSignOut(auth);
     }
+    setUserAccount(null);
     setProfile(null);
     setProgress({});
-    saveLocalProfile(null);
-  }, [firebaseEnabled]);
+    setLeaderboard([]);
+    clearLocalUserCache();
+  }, []);
 
   const saveProfile = useCallback(
     async (input: ProfileInput): Promise<ParticipantProfile> => {
+      if (!authUser || !isCrewApproved) {
+        throw new Error("Crew approval required before saving a profile.");
+      }
+
       const firstName = input.firstName.trim();
       const lastName = input.lastName.trim();
       const handle = input.handle?.trim() || null;
 
-      const userId =
-        firebaseEnabled && authUser
-          ? authUser.uid
-          : profile?.userId || generateLocalUserId(firstName, lastName);
-
       const nextProfile: ParticipantProfile = {
-        userId,
+        userId: authUser.uid,
         firstName,
         lastName,
         displayName: `${firstName} ${lastName}`.trim(),
-        email: authUser?.email ?? profile?.email ?? null,
         handle,
         neighborhood: input.neighborhood,
         onboardedAt: profile?.onboardedAt || new Date().toISOString(),
@@ -252,26 +314,26 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
       };
 
       setProfile(nextProfile);
-      saveLocalProfile(nextProfile);
+      saveCachedProfile(nextProfile);
 
-      if (firebaseEnabled && authUser) {
-        try {
-          setSyncStatus("syncing");
-          await upsertParticipantToFirestore(authUser.uid, nextProfile, progress);
-          setSyncStatus("synced");
-        } catch (err) {
-          console.error("Failed to sync profile to Firestore:", err);
-          setSyncStatus("error");
-        }
+      try {
+        setSyncStatus("syncing");
+        await upsertParticipantToFirestore(authUser.uid, nextProfile, progress);
+        setSyncStatus("synced");
+      } catch (err) {
+        console.error("Failed to sync profile to Firestore:", err);
+        setSyncStatus("error");
       }
 
       return nextProfile;
     },
-    [firebaseEnabled, authUser, profile, progress]
+    [authUser, isCrewApproved, profile, progress]
   );
 
   const setDayProgress = useCallback(
     (day: number, rawValue: number) => {
+      if (!authUser || !isCrewApproved || !profile) return;
+
       const workout = getWorkoutForDay(day);
       const clamped = Math.max(
         0,
@@ -280,29 +342,21 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
 
       setProgress((prev) => {
         const next: ProgressMap = { ...prev, [day]: clamped };
-        saveLocalProgress(next);
+        saveCachedProgress(next);
 
-        if (firebaseEnabled && authUser && profile) {
-          setSyncStatus("syncing");
-          upsertParticipantToFirestore(authUser.uid, profile, next)
-            .then(() => setSyncStatus("synced"))
-            .catch((err) => {
-              console.error("Failed to sync day progress:", err);
-              setSyncStatus("error");
-            });
-        }
+        setSyncStatus("syncing");
+        upsertParticipantToFirestore(authUser.uid, profile, next)
+          .then(() => setSyncStatus("synced"))
+          .catch((err) => {
+            console.error("Failed to sync day progress:", err);
+            setSyncStatus("error");
+          });
+
         return next;
       });
     },
-    [firebaseEnabled, authUser, profile]
+    [authUser, isCrewApproved, profile]
   );
-
-  const resetLocalDemo = useCallback(() => {
-    setProfile(null);
-    setProgress({});
-    saveLocalProfile(null);
-    saveLocalProgress({});
-  }, []);
 
   return (
     <ChallengeContext.Provider
@@ -310,6 +364,9 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
         isReady,
         isFirebaseMode: firebaseEnabled,
         authUser,
+        userAccount,
+        isCrewApproved,
+        isAdmin,
         authError,
         clearAuthError,
         profile,
@@ -320,10 +377,10 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
         userRank,
         syncStatus,
         signInWithGoogle,
+        submitCrewPasscode,
         signOut,
         saveProfile,
         setDayProgress,
-        resetLocalDemo,
       }}
     >
       {children}

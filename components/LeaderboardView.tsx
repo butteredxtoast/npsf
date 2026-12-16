@@ -1,19 +1,15 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ChevronDown, Crown, Flame, MapPin, Sparkles } from "lucide-react";
+import { ChevronDown, Crown, Flame, MapPin } from "lucide-react";
 import { getOrdinal } from "@/lib/schedule";
 import type { LeaderboardEntry } from "@/types/legcember";
 
 interface LeaderboardViewProps {
   entries: LeaderboardEntry[];
-  isFirebaseMode: boolean;
 }
 
-export function LeaderboardView({
-  entries,
-  isFirebaseMode,
-}: LeaderboardViewProps) {
+export function LeaderboardView({ entries }: LeaderboardViewProps) {
   const [selectedNeighborhood, setSelectedNeighborhood] =
     useState<string>("ALL");
 
@@ -41,23 +37,6 @@ export function LeaderboardView({
           streak
         </p>
       </div>
-
-      {!isFirebaseMode && (
-        <div className="bg-rust/10 dark:bg-volt/10 rounded-[11px] p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-[8px] bg-rust/15 dark:bg-volt/20 flex items-center justify-center shrink-0">
-            <Sparkles className="w-5 h-5 text-rust dark:text-volt" />
-          </div>
-          <div>
-            <p className="font-display text-sm font-semibold text-zinc-900 dark:text-white leading-snug">
-              Local Preview Standings
-            </p>
-            <p className="text-xs font-normal text-stone-600 dark:text-zinc-400 mt-0.5 leading-normal">
-              Your score updates live against sample crewmates. Connect Firebase
-              for real-time crew sync.
-            </p>
-          </div>
-        </div>
-      )}
 
       {/* Neighborhood Filter */}
       {availableNeighborhoods.length > 1 && (
@@ -96,7 +75,9 @@ export function LeaderboardView({
 
         {filteredEntries.length === 0 ? (
           <div className="p-6 rounded-[11px] bg-white dark:bg-carbon text-center text-xs text-stone-500 dark:text-zinc-400">
-            No participants in this neighborhood yet.
+            {entries.length === 0
+              ? "No crew standings yet — log today's workout to kick off the board!"
+              : "No participants in this neighborhood yet."}
           </div>
         ) : (
           filteredEntries.map((entry, idx) => {

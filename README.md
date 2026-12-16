@@ -1,21 +1,33 @@
 # NPSF Legcember
 
-Mobile-first 31-day December lower-body fitness challenge web app (PWA) for the San Francisco running crew (NPSF), built with Next.js 15, Tailwind CSS v4, and Firebase (Auth + Firestore + App Hosting).
+Mobile-first 31-day December lower-body fitness challenge web app (PWA) for the San Francisco running crew (NPSF), built with Next.js 15, Tailwind CSS v4, and Firebase (Google Auth + Cloud Firestore + App Hosting).
 
 ## Running Locally
 
+Copy `.env.example` to `.env.local` and populate your Firebase Web App credentials, then run:
+
 ```bash
-npm install
-npm run dev
+make install
+make dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
-- **Local Preview Mode**: If `NEXT_PUBLIC_FIREBASE_*` environment variables are not set, the app runs automatically in Local-First mode using `localStorage` with live local scoring against sample crewmates.
-- **Firebase Mode**: Copy `.env.example` to `.env.local` and populate your Firebase Web App credentials to enable Google Sign-In and real-time Firestore leaderboard sync.
+To run tests and checks locally:
+
+```bash
+make check       # unit tests, typecheck, lint, production build
+make test-rules  # Firestore security rules tests (requires Java)
+```
+
+## Data Scoping & Access Model
+
+- **`config/challenge`**: Holds the shared crew join passcode (readable and editable only by admins; enforced server-side in `firestore.rules`).
+- **`users/{uid}`**: Private per-user account metadata (`email`, `isAdmin`, `crewApproved`), readable only by the account owner and admins.
+- **`challenges/{year}/participants/{uid}`**: Public crew leaderboard profile and 31-day progress (never stores `email`), readable only by approved crew members.
 
 ## Tech Stack
 
 - **Framework**: Next.js 15 (App Router) + React 19 + TypeScript
 - **Styling**: Tailwind CSS v4 (dual dark/light themes: *6:29 AM Sunrise* & *Pacific Daylight*)
-- **Backend & Hosting**: Firebase Auth, Cloud Firestore (`firestore.rules`), and Firebase App Hosting (`apphosting.yaml`)
+- **Backend & Hosting**: Firebase Auth (Google Sign-In), Cloud Firestore (`firestore.rules`), and Firebase App Hosting (`apphosting.yaml`)

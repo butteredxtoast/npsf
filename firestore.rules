@@ -2,23 +2,162 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /challenges/{year}/participants/{userId} {
-      // Signed-in crew members can read all participants for the live leaderboard
-      allow read: if request.auth != null;
+    function isSignedIn() {
+      return request.auth != null;
+    }
 
-      // Users can only create or update their own participant document
-      allow create, update: if request.auth != null
-        && request.auth.uid == userId
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasUserDoc(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function getUserData(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && hasUserDoc(request.auth.uid)
+        && getUserData(request.auth.uid).isAdmin == true;
+    }
+
+    function isApprovedCrew() {
+      return isSignedIn()
+        && hasUserDoc(request.auth.uid)
+        && (getUserData(request.auth.uid).crewApproved == true
+            || getUserData(request.auth.uid).isAdmin == true);
+    }
+
+    function matchesJoinPasscode(code) {
+      return code is string
+        && exists(/databases/$(database)/documents/config/challenge)
+        && code.trim().lower()
+           == get(/databases/$(database)/documents/config/challenge).data.joinPasscode.trim().lower();
+    }
+
+    function isValidUserPayload(userId) {
+      return request.resource.data.keys().hasOnly([
+          'uid',
+          'email',
+          'isAdmin',
+          'crewApproved',
+          'joinPasscode',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && request.resource.data.uid == userId
+        && (request.resource.data.email == null || request.resource.data.email is string)
+        && request.resource.data.isAdmin is bool
+        && request.resource.data.crewApproved is bool
+        && request.resource.data.joinedAt is string
+        && request.resource.data.joinedAt.size() <= 40;
+    }
+
+    function isValidParticipantPayload(userId) {
+      return request.resource.data.keys().hasOnly([
+          'userId',
+          'firstName',
+          'lastName',
+          'displayName',
+          'handle',
+          'neighborhood',
+          'onboardedAt',
+          'progress',
+          'totalPoints',
+          'completedDays',
+          'currentStreak',
+          'updatedAt'
+        ])
+        && !('email' in request.resource.data)
+        && request.resource.data.userId == userId
         && request.resource.data.firstName is string
-        && request.resource.data.firstName.size() > 0
+        && request.resource.data.firstName.size() >= 1
         && request.resource.data.firstName.size() <= 60
         && request.resource.data.lastName is string
-        && request.resource.data.lastName.size() > 0
+        && request.resource.data.lastName.size() >= 1
         && request.resource.data.lastName.size() <= 60
-        && request.resource.data.neighborhood is string;
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 1
+        && request.resource.data.displayName.size() <= 120
+        && (request.resource.data.handle == null
+            || (request.resource.data.handle is string && request.resource.data.handle.size() <= 60))
+        && request.resource.data.neighborhood is string
+        && request.resource.data.neighborhood.size() >= 1
+        && request.resource.data.neighborhood.size() <= 80
+        && request.resource.data.onboardedAt is string
+        && request.resource.data.onboardedAt.size() <= 40
+        && request.resource.data.progress is map
+        && request.resource.data.progress.size() <= 31
+        && request.resource.data.progress.keys().hasOnly([
+          '1','2','3','4','5','6','7','8','9','10',
+          '11','12','13','14','15','16','17','18','19','20',
+          '21','22','23','24','25','26','27','28','29','30','31'
+        ])
+        && request.resource.data.totalPoints is number
+        && request.resource.data.totalPoints >= 0
+        && request.resource.data.totalPoints <= 3100
+        && request.resource.data.completedDays is int
+        && request.resource.data.completedDays >= 0
+        && request.resource.data.completedDays <= 31
+        && request.resource.data.currentStreak is int
+        && request.resource.data.currentStreak >= 0
+        && request.resource.data.currentStreak <= 31;
+    }
 
-      // Prevent accidental client-side deletion
-      allow delete: if false;
+    // Server-controlled challenge configuration (crew passcode). Only admins can read/edit.
+    match /config/challenge {
+      allow read: if isAdmin();
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['joinPasscode', 'updatedAt'])
+        && request.resource.data.joinPasscode is string
+        && request.resource.data.joinPasscode.size() >= 4
+        && request.resource.data.joinPasscode.size() <= 64;
+    }
+
+    // Private per-user account metadata (email, admin flag, crew approval).
+    // Regular users can only read their own record and cannot self-grant admin.
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+
+      allow create: if isValidUserPayload(userId) && (
+        isAdmin()
+        || (
+          isOwner(userId)
+          && request.resource.data.isAdmin == false
+          && request.resource.data.crewApproved == true
+          && matchesJoinPasscode(request.resource.data.joinPasscode)
+        )
+      );
+
+      allow update: if isValidUserPayload(userId) && (
+        isAdmin()
+        || (
+          isOwner(userId)
+          && request.resource.data.isAdmin == resource.data.isAdmin
+          && (
+            (resource.data.crewApproved == true && request.resource.data.crewApproved == true)
+            || (request.resource.data.crewApproved == true && matchesJoinPasscode(request.resource.data.joinPasscode))
+          )
+        )
+      );
+
+      allow delete: if isAdmin() && request.auth.uid != userId;
+    }
+
+    // Public crew leaderboard records (no email or private fields allowed).
+    // Readable only by approved NPSF crew members.
+    match /challenges/{year}/participants/{userId} {
+      allow read: if isApprovedCrew();
+
+      allow create, update: if isValidParticipantPayload(userId) && (
+        isAdmin()
+        || (isOwner(userId) && isApprovedCrew())
+      );
+
+      allow delete: if isAdmin();
     }
   }
 }

@@ -18,6 +18,7 @@ import { EditWorkoutModal } from "./EditWorkoutModal";
 import { CalendarView } from "./CalendarView";
 import { LeaderboardView } from "./LeaderboardView";
 import { ProfileModal } from "./ProfileModal";
+import { AdminModal } from "./AdminModal";
 import {
   getCompletedValue,
   getWorkoutForDay,
@@ -28,7 +29,9 @@ import type { AppTab } from "@/types/legcember";
 export function LegcemberApp() {
   const {
     isReady,
-    isFirebaseMode,
+    authUser,
+    isCrewApproved,
+    isAdmin,
     profile,
     progress,
     todayDay,
@@ -42,6 +45,7 @@ export function LegcemberApp() {
   const [selectedDay, setSelectedDay] = useState<number>(todayDay);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -75,7 +79,7 @@ export function LegcemberApp() {
     );
   }
 
-  if (!profile) {
+  if (!authUser || !isCrewApproved || !profile) {
     return <OnboardingFlow />;
   }
 
@@ -152,7 +156,8 @@ export function LegcemberApp() {
           onBrandClick={goToToday}
           showProfileButton
           onProfileClick={() => setIsProfileModalOpen(true)}
-          isLocalMode={!isFirebaseMode}
+          showAdminButton={isAdmin}
+          onAdminClick={() => setIsAdminModalOpen(true)}
         />
 
         <main
@@ -220,10 +225,7 @@ export function LegcemberApp() {
           )}
 
           {activeTab === "leaderboard" && (
-            <LeaderboardView
-              entries={leaderboard}
-              isFirebaseMode={isFirebaseMode}
-            />
+            <LeaderboardView entries={leaderboard} />
           )}
         </main>
 
@@ -295,6 +297,16 @@ export function LegcemberApp() {
             profile={profile}
             onClose={() => setIsProfileModalOpen(false)}
             onSaved={showToast}
+          />
+        )}
+
+        {/* Admin Crew & Passcode Modal */}
+        {isAdmin && isAdminModalOpen && (
+          <AdminModal
+            currentUserId={authUser.uid}
+            leaderboard={leaderboard}
+            onClose={() => setIsAdminModalOpen(false)}
+            onNotify={showToast}
           />
         )}
 

@@ -1,4 +1,4 @@
-.PHONY: help install dev build start lint typecheck check clean deploy-rules firebase-login
+.PHONY: help install dev build start lint typecheck test test-rules check clean deploy-rules firebase-login
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -21,7 +21,13 @@ lint: ## Run ESLint via Next.js
 typecheck: ## Run TypeScript type checking
 	npx tsc --noEmit
 
-check: typecheck lint build ## Run typecheck, lint, and production build
+test: ## Run unit tests (Vitest)
+	npm test
+
+test-rules: ## Run Firestore security rules tests against local emulator
+	firebase emulators:exec --only firestore --project demo-npsf-legcember "npm run test:rules"
+
+check: test typecheck lint build ## Run tests, typecheck, lint, and production build
 
 clean: ## Remove build artifacts and TypeScript cache
 	rm -rf .next tsconfig.tsbuildinfo

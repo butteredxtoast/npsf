@@ -1,7 +1,9 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   serverTimestamp,
   setDoc,
@@ -18,6 +20,7 @@ import {
   type LeaderboardEntry,
   type ParticipantProfile,
   type ProgressMap,
+  type UserAccount,
 } from "@/types/legcember";
 
 export const STORAGE_KEYS = {
@@ -28,14 +31,23 @@ export const STORAGE_KEYS = {
   SNAKE_GAMES_PLAYED: "npsf_snake_games_played",
 } as const;
 
+const USERS_COLLECTION = "users";
+const CONFIG_DOC_PATH = "config/challenge";
 const PARTICIPANTS_COLLECTION = `challenges/${CHALLENGE_YEAR}/participants`;
+
+interface FirestoreUserDoc {
+  uid: string;
+  email?: string | null;
+  isAdmin?: boolean;
+  crewApproved?: boolean;
+  joinedAt?: string;
+}
 
 interface FirestoreParticipantDoc {
   userId: string;
   firstName: string;
   lastName: string;
   displayName: string;
-  email: string | null;
   handle: string | null;
   neighborhood: string;
   onboardedAt: string;
@@ -46,20 +58,22 @@ interface FirestoreParticipantDoc {
 }
 
 // ==========================================
-// LocalStorage helpers (offline cache + local mode)
+// Client-side per-UID cache (instant hydration)
 // ==========================================
-export function loadLocalProfile(): ParticipantProfile | null {
+export function loadCachedProfile(uid: string): ParticipantProfile | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.PROFILE);
     if (!raw) return null;
-    return JSON.parse(raw) as ParticipantProfile;
+    const parsed = JSON.parse(raw) as ParticipantProfile;
+    if (parsed.userId !== uid) return null;
+    return parsed;
   } catch {
     return null;
   }
 }
 
-export function saveLocalProfile(profile: ParticipantProfile | null): void {
+export function saveCachedProfile(profile: ParticipantProfile | null): void {
   if (typeof window === "undefined") return;
   try {
     if (!profile) {
@@ -68,108 +82,101 @@ export function saveLocalProfile(profile: ParticipantProfile | null): void {
       localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(profile));
     }
   } catch (err) {
-    console.error("Failed to persist local profile", err);
+    console.error("Failed to persist cached profile", err);
   }
 }
 
-export function loadLocalProgress(): ProgressMap {
+export function loadCachedProgress(uid: string): ProgressMap {
   if (typeof window === "undefined") return {};
+  const cachedProfile = loadCachedProfile(uid);
+  if (!cachedProfile) return {};
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.PROGRESS);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, number>;
-    const normalized: ProgressMap = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      const day = Number(k);
-      if (Number.isInteger(day) && day >= 1 && day <= 31 && typeof v === "number") {
-        normalized[day] = v;
-      }
-    }
-    return normalized;
+    return normalizeFirestoreProgress(parsed);
   } catch {
     return {};
   }
 }
 
-export function saveLocalProgress(progress: ProgressMap): void {
+export function saveCachedProgress(progress: ProgressMap | null): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(STORAGE_KEYS.PROGRESS, JSON.stringify(progress));
+    if (!progress) {
+      localStorage.removeItem(STORAGE_KEYS.PROGRESS);
+    } else {
+      localStorage.setItem(STORAGE_KEYS.PROGRESS, JSON.stringify(progress));
+    }
   } catch (err) {
-    console.error("Failed to persist local progress", err);
+    console.error("Failed to persist cached progress", err);
   }
 }
 
-export function generateLocalUserId(firstName: string, lastName: string): string {
-  const slug = `${firstName}_${lastName}`
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_|_$/g, "");
-  const suffix = Math.floor(1000 + Math.random() * 9000);
-  return `npsf_${slug || "runner"}_${suffix}`;
+export function clearLocalUserCache(): void {
+  saveCachedProfile(null);
+  saveCachedProgress(null);
 }
 
 // ==========================================
-// Local-mode sample leaderboard (merged with live user score)
+// Private user account & crew passcode gate
 // ==========================================
-export function buildLocalLeaderboard(
-  profile: ParticipantProfile | null,
-  progress: ProgressMap,
-  todayDay: number
-): LeaderboardEntry[] {
-  const sampleBase = Math.max(1, todayDay);
-  const sampleEntries: LeaderboardEntry[] = [
-    {
-      userId: "sample_maya",
-      displayName: "Maya Lin",
-      firstName: "Maya",
-      neighborhood: "Marina / Crissy Field",
-      totalPoints: sampleBase * 100,
-      completedDays: sampleBase,
-      currentStreak: sampleBase,
-      isSample: true,
-    },
-    {
-      userId: "sample_jordan",
-      displayName: "Jordan Alvarez",
-      firstName: "Jordan",
-      neighborhood: "Mission / Dolores",
-      totalPoints: Math.max(50, (sampleBase - 1) * 100 + 50),
-      completedDays: Math.max(0, sampleBase - 1),
-      currentStreak: Math.max(0, sampleBase - 1),
-      isSample: true,
-    },
-    {
-      userId: "sample_samir",
-      displayName: "Samir Patel",
-      firstName: "Samir",
-      neighborhood: "Sunset / Ocean Beach",
-      totalPoints: Math.max(0, (sampleBase - 1) * 100),
-      completedDays: Math.max(0, sampleBase - 1),
-      currentStreak: Math.max(0, sampleBase - 1),
-      isSample: true,
-    },
-  ];
+export async function fetchUserAccount(uid: string): Promise<UserAccount | null> {
+  const db = getFirebaseDb();
+  if (!db) return null;
 
-  if (profile) {
-    const stats = calculateParticipantStats(progress, todayDay);
-    sampleEntries.push({
-      userId: profile.userId,
-      displayName: profile.displayName,
-      firstName: profile.firstName,
-      neighborhood: profile.neighborhood,
-      totalPoints: stats.totalPoints,
-      completedDays: stats.completedDays,
-      currentStreak: stats.currentStreak,
-      isCurrentUser: true,
-    });
+  const ref = doc(db, USERS_COLLECTION, uid);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return null;
+
+  const data = snap.data() as FirestoreUserDoc;
+  return {
+    uid: data.uid || uid,
+    email: data.email ?? null,
+    isAdmin: data.isAdmin === true,
+    crewApproved: data.crewApproved === true || data.isAdmin === true,
+    joinedAt: data.joinedAt || new Date().toISOString(),
+  };
+}
+
+/**
+ * Verifies the NPSF crew passcode server-side via Firestore Security Rules
+ * by creating/updating the user's private users/{uid} record.
+ * Rejects with `permission-denied` if the passcode doesn't match config/challenge.
+ */
+export async function unlockCrewAccessWithPasscode(
+  uid: string,
+  email: string | null,
+  passcode: string
+): Promise<UserAccount> {
+  const db = getFirebaseDb();
+  if (!db) {
+    throw new Error("Firebase is not configured.");
   }
 
-  return sortLeaderboard(sampleEntries);
+  const joinedAt = new Date().toISOString();
+  const ref = doc(db, USERS_COLLECTION, uid);
+  await setDoc(ref, {
+    uid,
+    email: email ?? null,
+    isAdmin: false,
+    crewApproved: true,
+    joinPasscode: passcode.trim(),
+    joinedAt,
+    updatedAt: serverTimestamp(),
+  });
+
+  return {
+    uid,
+    email: email ?? null,
+    isAdmin: false,
+    crewApproved: true,
+    joinedAt,
+  };
 }
 
 // ==========================================
-// Firestore sync helpers (active when Firebase is configured)
+// Public crew participants & leaderboard
 // ==========================================
 function normalizeFirestoreProgress(
   raw?: Record<string, number>
@@ -178,7 +185,14 @@ function normalizeFirestoreProgress(
   if (!raw) return map;
   for (const [k, v] of Object.entries(raw)) {
     const day = Number(k);
-    if (Number.isInteger(day) && day >= 1 && day <= 31 && typeof v === "number") {
+    if (
+      Number.isInteger(day) &&
+      day >= 1 &&
+      day <= 31 &&
+      typeof v === "number" &&
+      Number.isFinite(v) &&
+      v >= 0
+    ) {
       map[day] = v;
     }
   }
@@ -204,7 +218,6 @@ export async function fetchParticipantFromFirestore(uid: string): Promise<{
     firstName: data.firstName,
     lastName: data.lastName,
     displayName: data.displayName || `${data.firstName} ${data.lastName}`.trim(),
-    email: data.email ?? null,
     handle: data.handle ?? null,
     neighborhood: data.neighborhood || "Marina / Crissy Field",
     onboardedAt: data.onboardedAt || new Date().toISOString(),
@@ -229,29 +242,28 @@ export async function upsertParticipantToFirestore(
 
   const stringKeyProgress: Record<string, number> = {};
   for (const [k, v] of Object.entries(progress)) {
-    stringKeyProgress[String(k)] = v;
+    const day = Number(k);
+    if (Number.isInteger(day) && day >= 1 && day <= 31 && typeof v === "number") {
+      stringKeyProgress[String(day)] = v;
+    }
   }
 
+  // Full document write (not merge) ensures no legacy private fields like email persist.
   const ref = doc(db, PARTICIPANTS_COLLECTION, uid);
-  await setDoc(
-    ref,
-    {
-      userId: uid,
-      firstName: profile.firstName,
-      lastName: profile.lastName,
-      displayName: profile.displayName,
-      email: profile.email,
-      handle: profile.handle,
-      neighborhood: profile.neighborhood,
-      onboardedAt: profile.onboardedAt,
-      progress: stringKeyProgress,
-      totalPoints: stats.totalPoints,
-      completedDays: stats.completedDays,
-      currentStreak: stats.currentStreak,
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  await setDoc(ref, {
+    userId: uid,
+    firstName: profile.firstName,
+    lastName: profile.lastName,
+    displayName: profile.displayName,
+    handle: profile.handle,
+    neighborhood: profile.neighborhood,
+    onboardedAt: profile.onboardedAt,
+    progress: stringKeyProgress,
+    totalPoints: stats.totalPoints,
+    completedDays: stats.completedDays,
+    currentStreak: stats.currentStreak,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export function subscribeToLeaderboard(
@@ -294,4 +306,66 @@ export function subscribeToLeaderboard(
       onError?.(err);
     }
   );
+}
+
+// ==========================================
+// Admin-only Firestore operations
+// ==========================================
+export async function fetchJoinPasscodeForAdmin(): Promise<string> {
+  const db = getFirebaseDb();
+  if (!db) return "";
+  const snap = await getDoc(doc(db, CONFIG_DOC_PATH));
+  if (!snap.exists()) return "";
+  return String(snap.data().joinPasscode ?? "");
+}
+
+export async function updateJoinPasscodeForAdmin(
+  newPasscode: string
+): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) throw new Error("Firebase is not configured.");
+  await setDoc(doc(db, CONFIG_DOC_PATH), {
+    joinPasscode: newPasscode.trim(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function fetchAllUserAccountsForAdmin(): Promise<UserAccount[]> {
+  const db = getFirebaseDb();
+  if (!db) return [];
+  const snapshot = await getDocs(collection(db, USERS_COLLECTION));
+  const accounts: UserAccount[] = [];
+  snapshot.forEach((docSnap) => {
+    const data = docSnap.data() as FirestoreUserDoc;
+    accounts.push({
+      uid: data.uid || docSnap.id,
+      email: data.email ?? null,
+      isAdmin: data.isAdmin === true,
+      crewApproved: data.crewApproved === true || data.isAdmin === true,
+      joinedAt: data.joinedAt || "",
+    });
+  });
+  return accounts;
+}
+
+export async function setUserAdminFlagForAdmin(
+  target: UserAccount,
+  isAdmin: boolean
+): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) throw new Error("Firebase is not configured.");
+  await setDoc(doc(db, USERS_COLLECTION, target.uid), {
+    uid: target.uid,
+    email: target.email,
+    isAdmin,
+    crewApproved: true,
+    joinedAt: target.joinedAt || new Date().toISOString(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function removeParticipantForAdmin(uid: string): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) throw new Error("Firebase is not configured.");
+  await deleteDoc(doc(db, PARTICIPANTS_COLLECTION, uid));
 }

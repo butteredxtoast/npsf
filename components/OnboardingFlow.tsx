@@ -3,19 +3,18 @@
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import {
-  ArrowLeft,
   ArrowRight,
   Check,
   ChevronDown,
   Flame,
+  KeyRound,
   Layers,
+  LogOut,
   Users,
 } from "lucide-react";
 import { AppHeader } from "./AppHeader";
 import { useChallenge } from "./ChallengeContext";
 import { SF_NEIGHBORHOODS } from "@/types/legcember";
-
-type OnboardingStep = "welcome" | "profile";
 
 function splitDisplayName(displayName?: string | null): {
   firstName: string;
@@ -34,40 +33,52 @@ export function OnboardingFlow() {
   const {
     isFirebaseMode,
     authUser,
+    isCrewApproved,
     authError,
     clearAuthError,
     signInWithGoogle,
+    submitCrewPasscode,
+    signOut,
     saveProfile,
   } = useChallenge();
 
-  const [step, setStep] = useState<OnboardingStep>("welcome");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Crew passcode gate state
+  const [passcode, setPasscode] = useState("");
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
+
+  // Participant profile state
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [handle, setHandle] = useState("");
   const [neighborhood, setNeighborhood] = useState<string>(SF_NEIGHBORHOODS[4]);
 
-  // When Google sign-in completes, pre-fill profile fields and move straight to profile setup
+  // Pre-fill display name from Google account (intentionally NOT pre-filling private email into public handle!)
   useEffect(() => {
-    if (isFirebaseMode && authUser) {
+    if (authUser) {
       const parsed = splitDisplayName(authUser.displayName);
       setFirstName((prev) => prev || parsed.firstName);
       setLastName((prev) => prev || parsed.lastName);
-      setHandle((prev) => prev || authUser.email || "");
-      setStep("profile");
     }
-  }, [isFirebaseMode, authUser]);
+  }, [authUser]);
 
-  const handlePrimaryWelcomeAction = async () => {
+  const handleGoogleClick = async () => {
     clearAuthError();
-    if (isFirebaseMode && !authUser) {
-      setIsSubmitting(true);
-      await signInWithGoogle();
-      setIsSubmitting(false);
-    } else {
-      setStep("profile");
+    setIsSubmitting(true);
+    await signInWithGoogle();
+    setIsSubmitting(false);
+  };
+
+  const handlePasscodeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasscodeError(null);
+    setIsSubmitting(true);
+    const result = await submitCrewPasscode(passcode);
+    if (!result.ok && result.error) {
+      setPasscodeError(result.error);
     }
+    setIsSubmitting(false);
   };
 
   const handleProfileSubmit = async (e: React.FormEvent) => {
@@ -83,16 +94,21 @@ export function OnboardingFlow() {
     setIsSubmitting(false);
   };
 
-  const needsGoogleSignIn = isFirebaseMode && !authUser;
+  // Determine exact step directly from auth & approval state
+  const currentStep: "welcome" | "passcode" | "profile" = !authUser
+    ? "welcome"
+    : !isCrewApproved
+      ? "passcode"
+      : "profile";
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-between bg-alabaster dark:bg-asphalt transition-colors duration-300">
       <div className="w-full max-w-md min-h-screen bg-alabaster dark:bg-asphalt flex flex-col relative shadow-2xl border-x border-stone-200/80 dark:border-zinc-800/80 transition-colors duration-300">
-        <AppHeader isLocalMode={!isFirebaseMode} />
+        <AppHeader />
 
         <main className="flex-1 flex flex-col justify-between overflow-y-auto no-scrollbar relative">
           {/* STEP 1: WELCOME, HOW IT WORKS & GOOGLE SIGN-IN */}
-          {step === "welcome" && (
+          {currentStep === "welcome" && (
             <section className="step-animate relative flex-1 flex flex-col justify-between px-5 pt-7 pb-10 overflow-hidden">
               <div
                 className="absolute inset-0 pointer-events-none select-none overflow-hidden"
@@ -164,8 +180,8 @@ export function OnboardingFlow() {
                         Compete on the Live Crew Board
                       </h4>
                       <p className="text-xs font-normal text-stone-700 dark:text-zinc-300 mt-0.5 leading-normal">
-                        Sign in with Google and pick your SF neighborhood so
-                        your daily progress syncs across devices.
+                        Sign in with Google and enter the NPSF crew passcode to
+                        sync progress across devices.
                       </p>
                     </div>
                   </div>
@@ -173,6 +189,12 @@ export function OnboardingFlow() {
               </div>
 
               <div className="relative z-10 pt-5 space-y-3">
+                {!isFirebaseMode && (
+                  <div className="p-3 rounded-[11px] bg-white/90 dark:bg-carbon/90 backdrop-blur-md text-rust dark:text-coral text-xs font-medium text-center">
+                    Firebase environment variables are not configured.
+                  </div>
+                )}
+
                 {authError && (
                   <div className="p-3 rounded-[11px] bg-white/90 dark:bg-carbon/90 backdrop-blur-md text-rust dark:text-coral text-xs font-medium text-center">
                     {authError}
@@ -181,48 +203,112 @@ export function OnboardingFlow() {
 
                 <button
                   type="button"
-                  disabled={isSubmitting}
-                  onClick={handlePrimaryWelcomeAction}
+                  disabled={isSubmitting || !isFirebaseMode}
+                  onClick={handleGoogleClick}
                   className="w-full py-4 rounded-full bg-rust dark:bg-volt hover:bg-rust-hover dark:hover:bg-volt-hover text-white dark:text-zinc-950 font-display font-semibold text-base tracking-tight shadow-lg shadow-rust/25 dark:shadow-volt/20 active:scale-[0.99] transition flex items-center justify-center gap-2.5 disabled:opacity-60 cursor-pointer"
                 >
-                  {needsGoogleSignIn ? (
-                    <>
-                      <svg
-                        className="w-4 h-4"
-                        viewBox="0 0 24 24"
-                        aria-hidden="true"
-                      >
-                        <path
-                          fill="currentColor"
-                          d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"
-                        />
-                      </svg>
-                      <span>Continue with Google</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Continue to Setup</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
+                  <svg
+                    className="w-4 h-4"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path
+                      fill="currentColor"
+                      d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"
+                    />
+                  </svg>
+                  <span>Continue with Google</span>
                 </button>
               </div>
             </section>
           )}
 
-          {/* STEP 2: PARTICIPANT PROFILE SETUP */}
-          {step === "profile" && (
+          {/* STEP 2: NPSF CREW PASSCODE GATE */}
+          {currentStep === "passcode" && (
             <section className="step-animate space-y-6 flex-1 flex flex-col justify-between px-5 pt-7 pb-10">
               <div className="space-y-6">
                 <div className="space-y-2">
+                  <div className="w-11 h-11 rounded-[11px] bg-rust/15 dark:bg-volt/15 text-rust dark:text-volt flex items-center justify-center mb-3">
+                    <KeyRound className="w-5 h-5" />
+                  </div>
+                  <h2 className="font-display text-3xl font-semibold tracking-tight text-zinc-900 dark:text-white leading-snug">
+                    Enter Crew Passcode
+                  </h2>
+                  <p className="text-sm font-normal text-stone-600 dark:text-zinc-400 leading-normal">
+                    To keep the leaderboard just for our San Francisco crew,
+                    enter the shared NPSF Legcember password.
+                  </p>
+                </div>
+
+                <form onSubmit={handlePasscodeSubmit} className="space-y-4">
+                  <div className="bg-white dark:bg-carbon rounded-[17px] p-5 space-y-4 shadow-sm dark:shadow-none">
+                    <div>
+                      <label
+                        htmlFor="crewPasscodeInput"
+                        className="font-sans text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400 block mb-1.5"
+                      >
+                        NPSF CREW PASSCODE{" "}
+                        <span className="text-rust dark:text-coral">*</span>
+                      </label>
+                      <input
+                        type="password"
+                        id="crewPasscodeInput"
+                        required
+                        autoFocus
+                        autoComplete="off"
+                        value={passcode}
+                        onChange={(e) => {
+                          setPasscode(e.target.value);
+                          setPasscodeError(null);
+                        }}
+                        placeholder="Enter shared group password"
+                        className="w-full px-4 py-3 rounded-[11px] bg-alabaster dark:bg-asphalt text-zinc-900 dark:text-white font-mono text-sm font-medium placeholder:font-sans placeholder:text-stone-400 dark:placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-rust dark:focus:ring-volt transition"
+                      />
+                    </div>
+
+                    {passcodeError && (
+                      <p className="text-xs font-medium text-rust dark:text-coral">
+                        {passcodeError}
+                      </p>
+                    )}
+
+                    <p className="text-[11px] text-stone-500 dark:text-zinc-400">
+                      Signed in as{" "}
+                      <span className="font-mono text-zinc-700 dark:text-zinc-300">
+                        {authUser?.email}
+                      </span>
+                      . Your email stays private and is never shown on the
+                      leaderboard.
+                    </p>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="w-full py-4 rounded-full bg-rust dark:bg-volt hover:bg-rust-hover dark:hover:bg-volt-hover text-white dark:text-zinc-950 font-display font-semibold text-base tracking-tight shadow-lg shadow-rust/25 dark:shadow-volt/20 active:scale-[0.99] transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                  >
+                    <span>Unlock Challenge</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+
                   <button
                     type="button"
-                    onClick={() => setStep("welcome")}
-                    className="inline-flex items-center gap-1.5 font-sans text-xs font-semibold text-stone-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition mb-1 cursor-pointer"
+                    onClick={() => signOut()}
+                    className="w-full py-2.5 rounded-full text-stone-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white font-mono text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>BACK</span>
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Use a different Google account</span>
                   </button>
+                </form>
+              </div>
+            </section>
+          )}
+
+          {/* STEP 3: PARTICIPANT PROFILE SETUP */}
+          {currentStep === "profile" && (
+            <section className="step-animate space-y-6 flex-1 flex flex-col justify-between px-5 pt-7 pb-10">
+              <div className="space-y-6">
+                <div className="space-y-2">
                   <h2 className="font-display text-3xl font-semibold tracking-tight text-zinc-900 dark:text-white leading-snug">
                     Who&apos;s joining the challenge?
                   </h2>
@@ -246,9 +332,10 @@ export function OnboardingFlow() {
                         type="text"
                         id="firstNameInput"
                         required
+                        maxLength={60}
                         value={firstName}
                         onChange={(e) => setFirstName(e.target.value)}
-                        placeholder="e.g. Alejandra"
+                        placeholder="First name"
                         autoComplete="given-name"
                         className="w-full px-4 py-3 rounded-[11px] bg-alabaster dark:bg-asphalt text-zinc-900 dark:text-white font-sans text-sm font-medium placeholder:text-stone-400 dark:placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-rust dark:focus:ring-volt transition"
                       />
@@ -266,9 +353,10 @@ export function OnboardingFlow() {
                         type="text"
                         id="lastNameInput"
                         required
+                        maxLength={60}
                         value={lastName}
                         onChange={(e) => setLastName(e.target.value)}
-                        placeholder="e.g. M. or Morales"
+                        placeholder="Last name or initial"
                         autoComplete="family-name"
                         className="w-full px-4 py-3 rounded-[11px] bg-alabaster dark:bg-asphalt text-zinc-900 dark:text-white font-sans text-sm font-medium placeholder:text-stone-400 dark:placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-rust dark:focus:ring-volt transition"
                       />
@@ -279,7 +367,7 @@ export function OnboardingFlow() {
                         htmlFor="handleInput"
                         className="font-sans text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400 block mb-1.5"
                       >
-                        HANDLE OR EMAIL{" "}
+                        SOCIAL HANDLE{" "}
                         <span className="text-stone-400 dark:text-zinc-600 font-normal">
                           (OPTIONAL)
                         </span>
@@ -287,9 +375,10 @@ export function OnboardingFlow() {
                       <input
                         type="text"
                         id="handleInput"
+                        maxLength={60}
                         value={handle}
                         onChange={(e) => setHandle(e.target.value)}
-                        placeholder="e.g. @ale_sf"
+                        placeholder="e.g. @yourhandle"
                         className="w-full px-4 py-3 rounded-[11px] bg-alabaster dark:bg-asphalt text-zinc-900 dark:text-white font-sans text-sm font-medium placeholder:text-stone-400 dark:placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-rust dark:focus:ring-volt transition"
                       />
                     </div>

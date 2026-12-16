@@ -10,12 +10,27 @@ export interface WorkoutDay {
 
 export type ProgressMap = Record<number, number>;
 
+/**
+ * Private per-user account record stored in users/{uid}.
+ * Readable only by the owner and admins.
+ */
+export interface UserAccount {
+  uid: string;
+  email: string | null;
+  isAdmin: boolean;
+  crewApproved: boolean;
+  joinedAt: string;
+}
+
+/**
+ * Public crew leaderboard profile stored in challenges/{year}/participants/{uid}.
+ * Intentionally excludes private account fields like email.
+ */
 export interface ParticipantProfile {
   userId: string;
   firstName: string;
   lastName: string;
   displayName: string;
-  email: string | null;
   handle: string | null;
   neighborhood: string;
   onboardedAt: string;
@@ -40,7 +55,6 @@ export interface LeaderboardEntry {
   completedDays: number;
   currentStreak: number;
   isCurrentUser?: boolean;
-  isSample?: boolean;
 }
 
 export type AppTab = "today" | "calendar" | "leaderboard";
