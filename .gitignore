@@ -50,3 +50,6 @@ ui-debug.log*
 # ide
 .idea/
 
+# local sample exports
+docs/*sample*.csv
+
