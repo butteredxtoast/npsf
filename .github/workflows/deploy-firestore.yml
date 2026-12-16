@@ -41,7 +41,7 @@ jobs:
         if: env.HAS_SA_SECRET == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Authenticate to Google Cloud
         if: env.HAS_SA_SECRET == 'true'
