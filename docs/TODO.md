@@ -6,13 +6,17 @@ Actionable roadmap for getting **NPSF Legcember** fully launch-ready and iterati
 
 ## Shared Context for Agents
 
-- **Live App (Firebase App Hosting)**: `https://npsf-legcember--npsf-legcember.us-central1.hosted.app/` (auto-deploys on push to `main`).
+- **Live App (Firebase App Hosting)**: `https://npsf-legcember--npsf-legcember.us-central1.hosted.app/` (auto-deploys on push to `main`; domain already authorized in Firebase Auth).
 - **Firebase Project**: `npsf-legcember` (Firestore `(default)` in `us-west1`, Auth = Google Sign-In only, App Hosting in `us-central1`).
-- **Stack**: Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS v4 (dual dark/light themes) · Firebase v11 · Vitest v5 · Node 22.
+- **Google Sheets Sync**: Service account `sheets-sync@npsf-legcember.iam.gserviceaccount.com` (Editor on Spreadsheet `1Pui8OGJL8V1wY21PyVZZFjHE4_PhOiPK8QjHBxbZmFg`, tab `tracker`), JSON key stored in Cloud Secret Manager (`GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON`) and bound in `apphosting.yaml`.
+- **Stack**: Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS v4 (dual dark/light themes) · Firebase v11 + `firebase-admin` · `google-auth-library` · Vitest v5 · Node 22.
 - **Firestore Schema** (enforced by `firestore.rules`):
   - `config/challenge` — `{ joinPasscode, updatedAt }` (admin-only read/write).
+  - `config/sheetsSync` — `{ lastSyncedAt, lastSummary }` (admin-only / server Admin SDK).
   - `users/{uid}` — `{ uid, email, isAdmin, crewApproved, joinPasscode?, joinedAt, updatedAt }` (private; readable only by owner or admin).
-  - `challenges/{year}/participants/{uid}` — `{ userId, firstName, lastName, displayName, handle, neighborhood, onboardedAt, progress, totalPoints, completedDays, currentStreak, updatedAt }` (approved-crew read, owner/admin write; **`email` is strictly forbidden**).
+  - `challenges/{year}/participants/{uid}` — `{ userId, firstName, lastName, displayName, handle, neighborhood, onboardedAt, sheetName?, source?, progress, totalPoints, completedDays, currentStreak, updatedAt }` (approved-crew read, owner/admin write; **`email` is strictly forbidden**).
+  - `challenges/{year}/sheetLinks/{normalizedKey}` — `{ uid, rawSheetName, linkedAt }` (approved-crew read, admin/server write).
+  - `challenges/{year}/sheetSyncMeta/{normalizedKey}` — `{ lastSyncedProgress, updatedAt }` (admin-only / server Admin SDK).
 - **Required Checks Before Opening a PR / Pushing**:
   ```bash
   make check       # unit tests (Vitest), tsc --noEmit, next lint, next build
@@ -21,8 +25,8 @@ Actionable roadmap for getting **NPSF Legcember** fully launch-ready and iterati
 - **Ground Rules**:
   - Never hardcode the crew passcode in client source code (only in Firestore `config/challenge` and test fixtures).
   - Never write `email` or private fields to `challenges/{year}/participants/{uid}`.
-  - Never commit `../.env.local` or the local `skills/` directory.
-  - Keep `../package.json` compatible with `npm ci` on Node 22 (`@types/node@^22`, `firebase@^11.9.1`, `@firebase/rules-unit-testing@^4.0.1`).
+  - Never commit `.env.local`, `docs/*sample*.csv`, or the local `skills/` directory.
+  - Keep `package.json` compatible with `npm ci` on Node 22 (`@types/node@^22`, `firebase@^11.9.1`, `@firebase/rules-unit-testing@^4.0.1`).
 
 ---
 
@@ -30,18 +34,18 @@ Actionable roadmap for getting **NPSF Legcember** fully launch-ready and iterati
 
 Use this matrix to avoid merge conflicts when running agents concurrently:
 
-| Task ID | Area | Primary Files Touched | Safe to Run in Parallel With |
-| :--- | :--- | :--- | :--- |
-| **L1** | Custom Domain & Auth Domains | Ops / DNS / Firebase Console (no repo edits) | All code tasks |
-| **L2** | Mobile / PWA Auth Redirect Fallback | `../components/ChallengeContext.tsx`, `components/OnboardingFlow.tsx` | L1, L3, L4, F2, F3, H2 |
-| **L3** | Pre/Post-December Date & TZ Handling | `../lib/schedule.ts`, `lib/__tests__/schedule.test.ts`, `components/LegcemberApp.tsx`, `components/CalendarView.tsx` | L1, L2, L4, F1, F2, H2 |
-| **L4** | Auto-Deploy Firestore Rules Secret | GitHub Secrets / GCP IAM (no repo edits) | All code tasks |
-| **F1** | Google Sheets Two-Way Sync | `app/api/sheets-sync/**`, `lib/sheets.ts`, `../components/AdminModal.tsx`, `apphosting.yaml` | L1, L2, L3, F2, H2 |
-| **F2** | PWA PNG Icons & Offline Banner | `public/icons/**`, `../public/manifest.json`, `app/layout.tsx` | L1, L2, L3, F1, F3 |
-| **F3** | Leaderboard Filters & Admin CSV Export | `../components/LeaderboardView.tsx`, `components/AdminModal.tsx` | L1, L2, L3, F2 (coordinate with F1 on `AdminModal.tsx`) |
-| **H1** | Dynamic Challenge Year & Archive | `../types/legcember.ts`, `lib/storage.ts`, `firestore.rules`, `components/ChallengeContext.tsx` | Run after L2/L3 |
-| **H2** | GCP Budget Alert, App Check & Error Boundary | `app/error.tsx`, `../lib/firebase.ts`, GCP Console | L1, L3, F1, F2, F3 |
-| **H3** | Playwright E2E Smoke Tests | `e2e/**`, `playwright.config.ts`, `../.github/workflows/ci.yml` | Run after L2 & L3 settle |
+| Task ID | Status | Area | Primary Files Touched | Safe to Run in Parallel With |
+| :--- | :--- | :--- | :--- | :--- |
+| **L1** | Open | Custom Domain & Auth Domains | Ops / DNS / Firebase Console (no repo edits) | All code tasks |
+| **L2** | Done (`4847dee`) | Mobile / PWA Auth Redirect Fallback | `lib/auth-helpers.ts`, `components/ChallengeContext.tsx` | — |
+| **L3** | Done (`4847dee`) | Pre/Post-December Date & TZ Handling | `lib/schedule.ts`, `components/LegcemberApp.tsx`, `OverviewStats.tsx`, `CalendarView.tsx` | — |
+| **L4** | Open | Auto-Deploy Firestore Rules Secret | GitHub Secrets / GCP IAM (no repo edits) | All code tasks |
+| **F1** | Done (`4847dee`) | Google Sheets Two-Way Sync | `lib/sheets.ts`, `app/api/**`, `OnboardingFlow.tsx`, `ProfileModal.tsx`, `AdminModal.tsx` | — |
+| **F2** | Done (`4847dee`) | PWA PNG Icons & Offline Banner | `public/icons/**`, `public/manifest.json`, `app/layout.tsx`, `components/AppHeader.tsx` | — |
+| **F3** | Open | Leaderboard Filters & Admin CSV Export | `components/LeaderboardView.tsx`, `components/AdminModal.tsx` | L1, L4, H2, H3 |
+| **H1** | Open | Dynamic Challenge Year & Archive | `types/legcember.ts`, `lib/storage.ts`, `firestore.rules`, `components/ChallengeContext.tsx` | L1, L4, H2 |
+| **H2** | Open | GCP Budget Alert, App Check & Error Boundary | `app/error.tsx`, `lib/firebase.ts`, GCP Console | L1, L4, F3, H1, H3 |
+| **H3** | Open | Playwright E2E Smoke Tests | `e2e/**`, `playwright.config.ts`, `.github/workflows/ci.yml` | L1, L4, F3, H2 |
 
 ---
 
@@ -49,9 +53,13 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
 
 - [x] Legacy NextAuth / Vercel KV site archived at git tag `archive-old-npsf` and removed.
 - [x] Dual-theme Legcember 2026 UI ported to Next.js 15 + Tailwind v4 + Poppins / JetBrains Mono.
-- [x] Firebase project `npsf-legcember` provisioned (Blaze billing, Google Sign-In, Firestore in `us-west1`, App Hosting live in `us-central1`).
+- [x] Firebase project `npsf-legcember` provisioned (Blaze billing, Google Sign-In with `*.hosted.app` authorized, Firestore in `us-west1`, App Hosting live in `us-central1`).
 - [x] User scoping, private `users/{uid}` collection, public leaderboard `email` removal, crew passcode gate (`config/challenge`), and `AdminModal` implemented & rules deployed.
-- [x] Unit tests (`../lib/__tests__`), Firestore emulator security rules tests (`tests/firestore.rules.test.ts`), and GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `deploy-firestore.yml`) added and passing on Node 22.
+- [x] Unit tests (`lib/__tests__/`, 66 passing), Firestore emulator security rules tests (`tests/firestore.rules.test.ts`, 11 passing), and GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `deploy-firestore.yml`) passing on Node 22.
+- [x] **`L2`**: Mobile Safari / iOS PWA `signInWithRedirect` fallback & `getRedirectResult` handling (`4847dee`).
+- [x] **`L3`**: Pre/Post-December phase banners, Pacific Time (`America/Los_Angeles`) date handling & midnight rollover refresh (`4847dee`).
+- [x] **`F1`**: Google Sheets two-way sync (`sheets-sync` SA, Secret Manager, 3-way snapshot merge, Column A one-time dropdown, unified Sheet+App leaderboard with row adoption, Admin **Sheets Sync** tab) verified live on `tracker!A4:AG` (`4847dee`).
+- [x] **`F2`**: PWA raster PNG icons (`180×180`, `192×192`, `512×512`) and offline/sync-error header indicator (`4847dee`).
 
 ---
 
@@ -59,13 +67,13 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
 
 ### - [ ] `L1`: Migrate Custom Domain DNS & Authorize Domain in Firebase Auth
 - **Type**: Ops / Manual (no code changes required)
-- **Why**: Move off the temporary `*.hosted.app` URL to the real NPSF domain and ensure Google Sign-In works on it.
+- **Why**: Move off the temporary `*.hosted.app` URL (already authorized in Firebase Auth) to the real NPSF custom domain and ensure Google Sign-In works on it.
 - **Context & Steps**:
   1. In **Firebase Console → App Hosting → `npsf-legcember` → Domains**, add the custom domain (e.g., `legcember.<domain>` or apex domain) and copy the DNS `A` / `TXT` / `CNAME` records.
   2. Update DNS records at your registrar (and remove any stale Vercel DNS records pointing to the old site).
   3. Wait for SSL certificate provisioning in Firebase App Hosting.
   4. In **Firebase Console → Authentication → Settings → Authorized domains**, add the custom domain (and `www.` if used) — **Google Sign-In will fail with `auth/unauthorized-domain` until this is added**.
-  5. Optional: Update `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` in `../apphosting.yaml` only if configuring a custom Firebase Auth reverse proxy; otherwise keep `npsf-legcember.firebaseapp.com`.
+  5. Optional: Update `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` in `apphosting.yaml` only if configuring a custom Firebase Auth reverse proxy; otherwise keep `npsf-legcember.firebaseapp.com`.
 - **Verification**: Load the custom domain in desktop Chrome and iOS Safari, complete Google Sign-In, and verify no CORS or unauthorized-domain errors occur.
 
 ---
