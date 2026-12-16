@@ -35,6 +35,8 @@ export interface ParticipantProfile {
   neighborhood: string;
   onboardedAt: string;
   updatedAt?: string;
+  sheetName?: string | null;
+  source?: "app" | "sheet";
 }
 
 export interface ParticipantStats {
@@ -55,6 +57,29 @@ export interface LeaderboardEntry {
   completedDays: number;
   currentStreak: number;
   isCurrentUser?: boolean;
+  sheetName?: string | null;
+  source?: "app" | "sheet";
+}
+
+export interface SheetRosterEntry {
+  rawName: string;
+  normalizedKey: string;
+  neighborhood: string;
+  claimedByUid: string | null;
+  claimed: boolean;
+}
+
+export interface SheetSyncSummary {
+  configured: boolean;
+  skippedCooldown?: boolean;
+  syncedAt: string | null;
+  totalSheetRows: number;
+  linkedRows: number;
+  sheetOnlyRows: number;
+  updatedAppRows: number;
+  updatedSheetRows: number;
+  removedStaleRows: number;
+  cooldownRemainingSeconds?: number;
 }
 
 export type AppTab = "today" | "calendar" | "leaderboard";

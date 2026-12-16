@@ -323,4 +323,130 @@ describe("Firestore security rules", () => {
       await assertSucceeds(deleteDoc(doc(adminDb, "users/crew-uid")));
     });
   });
+
+  describe("Google Sheets sync fields and collections", () => {
+    it("allows valid optional sheetName and source fields on participants and rejects invalid values", async () => {
+      const crewDb = testEnv.authenticatedContext("crew-uid").firestore();
+
+      await assertSucceeds(
+        setDoc(
+          doc(crewDb, "challenges/2026/participants/crew-uid"),
+          makeValidParticipant("crew-uid", {
+            sheetName: "Caroline ",
+            source: "app",
+          })
+        )
+      );
+
+      await assertSucceeds(
+        setDoc(
+          doc(crewDb, "challenges/2026/participants/crew-uid"),
+          makeValidParticipant("crew-uid", {
+            sheetName: null,
+            source: "sheet",
+          })
+        )
+      );
+
+      // Invalid source enum is rejected
+      await assertFails(
+        setDoc(
+          doc(crewDb, "challenges/2026/participants/crew-uid"),
+          makeValidParticipant("crew-uid", { source: "csv" })
+        )
+      );
+
+      // Overlong sheetName (> 80 chars) is rejected
+      await assertFails(
+        setDoc(
+          doc(crewDb, "challenges/2026/participants/crew-uid"),
+          makeValidParticipant("crew-uid", { sheetName: "x".repeat(81) })
+        )
+      );
+
+      // Email remains strictly forbidden even when sheetName/source are present
+      await assertFails(
+        setDoc(
+          doc(crewDb, "challenges/2026/participants/crew-uid"),
+          makeValidParticipant("crew-uid", {
+            sheetName: "Caroline ",
+            source: "app",
+            email: "leak@npsf.org",
+          })
+        )
+      );
+    });
+
+    it("enforces access rules for config/sheetsSync, sheetLinks, and sheetSyncMeta", async () => {
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore();
+        await setDoc(doc(db, "config/sheetsSync"), {
+          lastSyncedAt: "2026-12-16T00:00:00.000Z",
+          totalSheetRows: 13,
+        });
+        await setDoc(doc(db, "challenges/2026/sheetLinks/caroline"), {
+          uid: "crew-uid",
+          rawSheetName: "Caroline ",
+          normalizedKey: "caroline",
+          linkedAt: "2026-12-16T00:00:00.000Z",
+        });
+        await setDoc(doc(db, "challenges/2026/sheetSyncMeta/caroline"), {
+          normalizedKey: "caroline",
+          lastSyncedProgress: { "1": 100 },
+          updatedAt: "2026-12-16T00:00:00.000Z",
+        });
+      });
+
+      const anonDb = testEnv.unauthenticatedContext().firestore();
+      const outsiderDb = testEnv.authenticatedContext("outsider").firestore();
+      const crewDb = testEnv.authenticatedContext("crew-uid").firestore();
+      const adminDb = testEnv.authenticatedContext("admin-uid").firestore();
+
+      // Unauthenticated and unapproved users cannot read any Sheets sync docs
+      await assertFails(getDoc(doc(anonDb, "config/sheetsSync")));
+      await assertFails(getDoc(doc(anonDb, "challenges/2026/sheetLinks/caroline")));
+      await assertFails(getDoc(doc(outsiderDb, "challenges/2026/sheetLinks/caroline")));
+      await assertFails(getDoc(doc(outsiderDb, "challenges/2026/sheetSyncMeta/caroline")));
+
+      // Regular approved crew can read sheetLinks, but cannot write sheetLinks or access sheetsSync / sheetSyncMeta
+      await assertSucceeds(getDoc(doc(crewDb, "challenges/2026/sheetLinks/caroline")));
+      await assertFails(
+        setDoc(doc(crewDb, "challenges/2026/sheetLinks/lisa"), {
+          uid: "crew-uid",
+          rawSheetName: "lisa",
+        })
+      );
+      await assertFails(getDoc(doc(crewDb, "config/sheetsSync")));
+      await assertFails(
+        setDoc(doc(crewDb, "config/sheetsSync"), { lastSyncedAt: "2026-12-16T01:00:00.000Z" })
+      );
+      await assertFails(getDoc(doc(crewDb, "challenges/2026/sheetSyncMeta/caroline")));
+      await assertFails(
+        setDoc(doc(crewDb, "challenges/2026/sheetSyncMeta/caroline"), {
+          lastSyncedProgress: { "1": 50 },
+        })
+      );
+
+      // Admin can read and write config/sheetsSync, sheetLinks, and sheetSyncMeta
+      await assertSucceeds(getDoc(doc(adminDb, "config/sheetsSync")));
+      await assertSucceeds(
+        setDoc(doc(adminDb, "config/sheetsSync"), {
+          lastSyncedAt: "2026-12-16T02:00:00.000Z",
+        })
+      );
+      await assertSucceeds(
+        setDoc(doc(adminDb, "challenges/2026/sheetLinks/lisa"), {
+          uid: "admin-uid",
+          rawSheetName: "lisa",
+        })
+      );
+      await assertSucceeds(getDoc(doc(adminDb, "challenges/2026/sheetSyncMeta/caroline")));
+      await assertSucceeds(
+        setDoc(doc(adminDb, "challenges/2026/sheetSyncMeta/caroline"), {
+          normalizedKey: "caroline",
+          lastSyncedProgress: { "1": 100 },
+        })
+      );
+    });
+  });
 });

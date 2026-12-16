@@ -6,19 +6,32 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
   type User,
 } from "firebase/auth";
+import {
+  friendlyAuthError,
+  getFirebaseErrorCode,
+  isStandalonePwa,
+  shouldFallbackToRedirect,
+} from "@/lib/auth-helpers";
 import {
   createGoogleProvider,
   getFirebaseAuth,
   isFirebaseConfigured,
 } from "@/lib/firebase";
+import {
+  triggerSheetPullSync,
+  triggerSheetRowSync,
+} from "@/lib/sheets-client";
 import {
   clearLocalUserCache,
   fetchParticipantFromFirestore,
@@ -33,9 +46,11 @@ import {
 } from "@/lib/storage";
 import {
   calculateParticipantStats,
+  getChallengePhase,
   getTodayChallengeDay,
   getWorkoutForDay,
   roundWorkoutValue,
+  type ChallengePhase,
 } from "@/lib/schedule";
 import type {
   LeaderboardEntry,
@@ -64,6 +79,7 @@ interface ChallengeContextValue {
   profile: ParticipantProfile | null;
   progress: ProgressMap;
   todayDay: number;
+  challengePhase: ChallengePhase;
   stats: ParticipantStats;
   leaderboard: LeaderboardEntry[];
   userRank: number | null;
@@ -75,30 +91,10 @@ interface ChallengeContextValue {
   signOut: () => Promise<void>;
   saveProfile: (input: ProfileInput) => Promise<ParticipantProfile>;
   setDayProgress: (day: number, value: number) => void;
+  refreshParticipant: () => Promise<void>;
 }
 
 const ChallengeContext = createContext<ChallengeContextValue | null>(null);
-
-function getFirebaseErrorCode(err: unknown): string {
-  return typeof err === "object" && err !== null && "code" in err
-    ? String((err as { code?: string }).code)
-    : "";
-}
-
-function friendlyAuthError(err: unknown): string {
-  switch (getFirebaseErrorCode(err)) {
-    case "auth/popup-closed-by-user":
-      return "Sign-in popup was closed before finishing.";
-    case "auth/popup-blocked":
-      return "Sign-in popup was blocked by your browser. Please allow popups and try again.";
-    case "auth/operation-not-allowed":
-      return "Google Sign-In isn't enabled in Firebase Auth yet.";
-    default:
-      return err instanceof Error
-        ? err.message
-        : "Google sign-in failed. Please try again.";
-  }
-}
 
 export function ChallengeProvider({ children }: { children: React.ReactNode }) {
   const firebaseEnabled = isFirebaseConfigured();
@@ -112,12 +108,45 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<
     "idle" | "syncing" | "synced" | "error"
   >("idle");
+  const [todayDay, setTodayDay] = useState<number>(() => getTodayChallengeDay());
+  const [challengePhase, setChallengePhase] = useState<ChallengePhase>(() =>
+    getChallengePhase()
+  );
 
-  const todayDay = useMemo(() => getTodayChallengeDay(), []);
+  const sheetRowSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
   const isAdmin = userAccount?.isAdmin === true;
   const isCrewApproved = userAccount?.crewApproved === true || isAdmin;
 
-  // Hydrate auth, private user account, and public participant document
+  // Keep Pacific date/phase fresh if the PWA stays open across midnight
+  useEffect(() => {
+    const refreshDateState = () => {
+      setTodayDay(getTodayChallengeDay());
+      setChallengePhase(getChallengePhase());
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        refreshDateState();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, []);
+
+  // Clean up any pending debounced Google Sheet row sync timer on unmount
+  useEffect(() => {
+    return () => {
+      if (sheetRowSyncTimerRef.current) {
+        clearTimeout(sheetRowSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Hydrate auth, redirect sign-in result, private user account, and public participant document
   useEffect(() => {
     if (!firebaseEnabled) {
       setIsReady(true);
@@ -130,21 +159,53 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    let cancelled = false;
+    let redirectSettled = false;
+    let redirectUserUid: string | null = null;
+    let lastHydratedUid: string | null | undefined = undefined;
+    let pendingHydrations = 0;
+    let latestRunId = 0;
+
+    const markReadyIfSettled = () => {
+      if (cancelled || !redirectSettled || pendingHydrations > 0) return;
+      if (lastHydratedUid === undefined) return;
+      if (redirectUserUid && lastHydratedUid !== redirectUserUid) return;
+      setIsReady(true);
+    };
+
+    getRedirectResult(auth)
+      .then((result) => {
+        redirectUserUid = result?.user?.uid ?? null;
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setAuthError(friendlyAuthError(err));
+        }
+      })
+      .finally(() => {
+        redirectSettled = true;
+        markReadyIfSettled();
+      });
+
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
-      setAuthUser(user);
-      if (!user) {
-        setUserAccount(null);
-        setProfile(null);
-        setProgress({});
-        setLeaderboard([]);
-        clearLocalUserCache();
-        setIsReady(true);
-        return;
-      }
+      const runId = ++latestRunId;
+      pendingHydrations += 1;
 
       try {
+        if (cancelled) return;
+        setAuthUser(user);
+        if (!user) {
+          setUserAccount(null);
+          setProfile(null);
+          setProgress({});
+          setLeaderboard([]);
+          clearLocalUserCache();
+          return;
+        }
+
         setSyncStatus("syncing");
         const account = await fetchUserAccount(user.uid);
+        if (cancelled || runId !== latestRunId) return;
         setUserAccount(account);
 
         if (!account || (!account.crewApproved && !account.isAdmin)) {
@@ -153,7 +214,6 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
           setProgress({});
           setLeaderboard([]);
           setSyncStatus("idle");
-          setIsReady(true);
           return;
         }
 
@@ -166,6 +226,7 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
         }
 
         const remote = await fetchParticipantFromFirestore(user.uid);
+        if (cancelled || runId !== latestRunId) return;
         if (remote.profile) {
           setProfile(remote.profile);
           setProgress(remote.progress);
@@ -178,14 +239,23 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
         }
         setSyncStatus("synced");
       } catch (err) {
-        console.error("Failed to load user account or participant:", err);
-        setSyncStatus("error");
+        if (!cancelled && runId === latestRunId) {
+          console.error("Failed to load user account or participant:", err);
+          setSyncStatus("error");
+        }
       } finally {
-        setIsReady(true);
+        pendingHydrations -= 1;
+        if (!cancelled && runId === latestRunId) {
+          lastHydratedUid = user ? user.uid : null;
+          markReadyIfSettled();
+        }
       }
     });
 
-    return () => unsubAuth();
+    return () => {
+      cancelled = true;
+      unsubAuth();
+    };
   }, [firebaseEnabled]);
 
   // Subscribe to real-time Firestore leaderboard ONLY when authenticated AND crew-approved
@@ -205,9 +275,45 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
     return () => unsub();
   }, [firebaseEnabled, authUser, isCrewApproved, todayDay]);
 
+  const refreshParticipant = useCallback(async () => {
+    if (!authUser || !isCrewApproved) return;
+    try {
+      const remote = await fetchParticipantFromFirestore(authUser.uid);
+      if (remote.profile) {
+        setProfile(remote.profile);
+        setProgress(remote.progress);
+        saveCachedProfile(remote.profile);
+        saveCachedProgress(remote.progress);
+      }
+    } catch (err) {
+      console.error("Failed to refresh participant from Firestore:", err);
+    }
+  }, [authUser, isCrewApproved]);
+
+  // Background throttled two-way Google Sheets pull once per approved crew session
+  useEffect(() => {
+    if (!firebaseEnabled || !authUser || !isCrewApproved) return;
+    let cancelled = false;
+
+    triggerSheetPullSync(false)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.configured && res.summary && res.summary.updatedAppRows > 0) {
+          void refreshParticipant();
+        }
+      })
+      .catch(() => {
+        // Non-blocking: Sheets may not be configured or temporarily unreachable
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseEnabled, authUser, isCrewApproved, refreshParticipant]);
+
   const stats = useMemo(
-    () => calculateParticipantStats(progress, todayDay),
-    [progress, todayDay]
+    () => calculateParticipantStats(progress, todayDay, challengePhase),
+    [progress, todayDay, challengePhase]
   );
 
   const userRank = useMemo(() => {
@@ -224,10 +330,35 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
     const auth = getFirebaseAuth();
     if (!auth) return false;
     setAuthError(null);
+
+    // Standalone iOS/mobile PWAs frequently block or strand OAuth popups, so use
+    // signInWithRedirect directly. Standard desktop browsers keep signInWithPopup
+    // as default because third-party cookie restrictions in Safari/Firefox can
+    // break signInWithRedirect on a separate firebaseapp.com auth domain without
+    // a same-origin /__/auth reverse proxy.
+    if (isStandalonePwa()) {
+      try {
+        await signInWithRedirect(auth, createGoogleProvider());
+        return true;
+      } catch (err) {
+        setAuthError(friendlyAuthError(err));
+        return false;
+      }
+    }
+
     try {
       await signInWithPopup(auth, createGoogleProvider());
       return true;
     } catch (err) {
+      if (shouldFallbackToRedirect(getFirebaseErrorCode(err))) {
+        try {
+          await signInWithRedirect(auth, createGoogleProvider());
+          return true;
+        } catch (redirectErr) {
+          setAuthError(friendlyAuthError(redirectErr));
+          return false;
+        }
+      }
       setAuthError(friendlyAuthError(err));
       return false;
     }
@@ -310,6 +441,8 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
         handle,
         neighborhood: input.neighborhood,
         onboardedAt: profile?.onboardedAt || new Date().toISOString(),
+        sheetName: profile?.sheetName ?? null,
+        source: "app",
         updatedAt: new Date().toISOString(),
       };
 
@@ -346,7 +479,31 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
 
         setSyncStatus("syncing");
         upsertParticipantToFirestore(authUser.uid, profile, next)
-          .then(() => setSyncStatus("synced"))
+          .then(() => {
+            setSyncStatus("synced");
+            // Debounced write-through to linked Google Sheet row (no-op if unlinked/unconfigured)
+            if (profile.sheetName) {
+              if (sheetRowSyncTimerRef.current) {
+                clearTimeout(sheetRowSyncTimerRef.current);
+              }
+              sheetRowSyncTimerRef.current = setTimeout(() => {
+                triggerSheetRowSync()
+                  .then((res) => {
+                    if (
+                      res.configured &&
+                      res.result?.updatedApp &&
+                      res.result.mergedProgress
+                    ) {
+                      setProgress(res.result.mergedProgress);
+                      saveCachedProgress(res.result.mergedProgress);
+                    }
+                  })
+                  .catch((sheetErr) => {
+                    console.warn("Google Sheets row sync skipped:", sheetErr);
+                  });
+              }, 1500);
+            }
+          })
           .catch((err) => {
             console.error("Failed to sync day progress:", err);
             setSyncStatus("error");
@@ -372,6 +529,7 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
         profile,
         progress,
         todayDay,
+        challengePhase,
         stats,
         leaderboard,
         userRank,
@@ -381,6 +539,7 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
         signOut,
         saveProfile,
         setDayProgress,
+        refreshParticipant,
       }}
     >
       {children}

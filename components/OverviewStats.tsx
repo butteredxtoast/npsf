@@ -5,6 +5,7 @@ import {
   formatChallengeDateLabel,
   getCompletedValue,
   LEGCEMBER_WORKOUTS,
+  type ChallengePhase,
 } from "@/lib/schedule";
 import type {
   AppTab,
@@ -20,6 +21,8 @@ interface OverviewStatsProps {
   selectedDay: number;
   stats: ParticipantStats;
   userRank: number | null;
+  challengePhase?: ChallengePhase;
+  dateLabel?: string;
   onSelectDay: (day: number) => void;
   onSwitchTab: (tab: AppTab) => void;
 }
@@ -31,17 +34,19 @@ export function OverviewStats({
   selectedDay,
   stats,
   userRank,
+  challengePhase = "active",
+  dateLabel,
   onSelectDay,
   onSwitchTab,
 }: OverviewStatsProps) {
-  const dateLabel = formatChallengeDateLabel();
+  const resolvedDateLabel = dateLabel ?? formatChallengeDateLabel();
 
   return (
     <div className="pt-1 pb-4 space-y-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="font-sans text-xs font-normal uppercase tracking-wider text-stone-500 dark:text-zinc-400 leading-normal">
-            {dateLabel}
+            {resolvedDateLabel}
           </p>
           <h2 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-white mt-0.5 leading-snug truncate">
             Welcome back, {profile.firstName}
@@ -117,10 +122,17 @@ export function OverviewStats({
               <span className="w-2 h-2 rounded-full bg-teal dark:bg-volt inline-block" />
               Done
             </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-rust dark:bg-coral inline-block" />
-              Missed
-            </span>
+            {challengePhase === "pre-season" ? (
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-stone-300 dark:bg-zinc-600 inline-block" />
+                Upcoming
+              </span>
+            ) : (
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-rust dark:bg-coral inline-block" />
+                Missed
+              </span>
+            )}
           </div>
         </div>
 
@@ -135,8 +147,14 @@ export function OverviewStats({
               Math.round((completed / workout.target) * 100)
             );
             const isDone = pct >= 100;
-            const isPast = workout.day < todayDay;
-            const isToday = workout.day === todayDay;
+            const isPast =
+              challengePhase === "pre-season"
+                ? false
+                : challengePhase === "post-season"
+                  ? true
+                  : workout.day < todayDay;
+            const isToday =
+              challengePhase === "active" && workout.day === todayDay;
             const isSelected = workout.day === selectedDay;
 
             let barColor = "bg-stone-300/80 dark:bg-zinc-700/80";

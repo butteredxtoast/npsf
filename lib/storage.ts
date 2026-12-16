@@ -12,6 +12,7 @@ import {
 import { getFirebaseDb } from "./firebase";
 import {
   calculateParticipantStats,
+  getChallengePhase,
   getTodayChallengeDay,
   sortLeaderboard,
 } from "./schedule";
@@ -51,6 +52,8 @@ interface FirestoreParticipantDoc {
   handle: string | null;
   neighborhood: string;
   onboardedAt: string;
+  sheetName?: string | null;
+  source?: "app" | "sheet";
   progress?: Record<string, number>;
   totalPoints?: number;
   completedDays?: number;
@@ -221,6 +224,8 @@ export async function fetchParticipantFromFirestore(uid: string): Promise<{
     handle: data.handle ?? null,
     neighborhood: data.neighborhood || "Marina / Crissy Field",
     onboardedAt: data.onboardedAt || new Date().toISOString(),
+    sheetName: data.sheetName ?? null,
+    source: data.source ?? "app",
   };
 
   return {
@@ -238,7 +243,8 @@ export async function upsertParticipantToFirestore(
   if (!db) return;
 
   const todayDay = getTodayChallengeDay();
-  const stats = calculateParticipantStats(progress, todayDay);
+  const phase = getChallengePhase();
+  const stats = calculateParticipantStats(progress, todayDay, phase);
 
   const stringKeyProgress: Record<string, number> = {};
   for (const [k, v] of Object.entries(progress)) {
@@ -258,6 +264,8 @@ export async function upsertParticipantToFirestore(
     handle: profile.handle,
     neighborhood: profile.neighborhood,
     onboardedAt: profile.onboardedAt,
+    sheetName: profile.sheetName ?? null,
+    source: profile.source ?? "app",
     progress: stringKeyProgress,
     totalPoints: stats.totalPoints,
     completedDays: stats.completedDays,
@@ -281,12 +289,13 @@ export function subscribeToLeaderboard(
   return onSnapshot(
     colRef,
     (snapshot) => {
+      const phase = getChallengePhase();
       const entries: LeaderboardEntry[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as FirestoreParticipantDoc;
         if (!data.firstName) return;
         const progress = normalizeFirestoreProgress(data.progress);
-        const stats = calculateParticipantStats(progress, todayDay);
+        const stats = calculateParticipantStats(progress, todayDay, phase);
         entries.push({
           userId: docSnap.id,
           displayName:
@@ -297,6 +306,8 @@ export function subscribeToLeaderboard(
           completedDays: stats.completedDays,
           currentStreak: stats.currentStreak,
           isCurrentUser: currentUserId === docSnap.id,
+          sheetName: data.sheetName ?? null,
+          source: data.source ?? "app",
         });
       });
       onUpdate(sortLeaderboard(entries));

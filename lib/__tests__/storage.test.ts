@@ -205,6 +205,7 @@ describe("Firestore user account and participant helpers", () => {
       handle: "@billk",
       neighborhood: "Marina / Crissy Field",
       onboardedAt: "2026-12-01T00:00:00.000Z",
+      sheetName: "Bill",
       // Simulate accidental runtime extra field to prove it is never forwarded
       email: "should-never-leak@example.com",
     } as ParticipantProfile;
@@ -228,6 +229,8 @@ describe("Firestore user account and participant helpers", () => {
     const [, writtenPayload] = mockSetDoc.mock.calls[0];
 
     expect("email" in writtenPayload).toBe(false);
+    expect(writtenPayload.sheetName).toBe("Bill");
+    expect(writtenPayload.source).toBe("app");
     expect(writtenPayload.progress).toEqual({ "1": 100, "2": 10 });
     expect(writtenPayload.totalPoints).toBe(200);
     expect(writtenPayload.completedDays).toBe(2);

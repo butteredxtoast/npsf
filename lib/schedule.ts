@@ -1,10 +1,24 @@
-import type {
-  LeaderboardEntry,
-  ParticipantStats,
-  ProgressMap,
-  WorkoutDay,
-  WorkoutUnit,
+import {
+  CHALLENGE_YEAR,
+  type LeaderboardEntry,
+  type ParticipantStats,
+  type ProgressMap,
+  type WorkoutDay,
+  type WorkoutUnit,
 } from "@/types/legcember";
+
+export const CHALLENGE_TIMEZONE = "America/Los_Angeles";
+
+export type ChallengePhase = "pre-season" | "active" | "post-season";
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+const pacificDatePartsFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: CHALLENGE_TIMEZONE,
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+});
 
 export const WORKOUT_TIPS: Record<string, string> = {
   Squats:
@@ -43,12 +57,69 @@ export function getWorkoutForDay(day: number): WorkoutDay {
   return LEGCEMBER_WORKOUTS[clamped - 1];
 }
 
-export function getTodayChallengeDay(date: Date = new Date()): number {
-  return Math.min(31, Math.max(1, date.getDate()));
+export function getPacificDateParts(date: Date = new Date()): {
+  year: number;
+  month: number;
+  day: number;
+} {
+  const parts = pacificDatePartsFormatter.formatToParts(date);
+  let year = 0;
+  let month = 0;
+  let day = 0;
+
+  for (const part of parts) {
+    if (part.type === "year") year = Number(part.value);
+    else if (part.type === "month") month = Number(part.value);
+    else if (part.type === "day") day = Number(part.value);
+  }
+
+  return { year, month, day };
+}
+
+export function getChallengePhase(
+  date: Date = new Date(),
+  challengeYear: number = CHALLENGE_YEAR
+): ChallengePhase {
+  const { year, month } = getPacificDateParts(date);
+  if (year < challengeYear || (year === challengeYear && month < 12)) {
+    return "pre-season";
+  }
+  if (year === challengeYear && month === 12) {
+    return "active";
+  }
+  return "post-season";
+}
+
+export function getDaysUntilChallengeStart(
+  date: Date = new Date(),
+  challengeYear: number = CHALLENGE_YEAR
+): number {
+  if (getChallengePhase(date, challengeYear) !== "pre-season") {
+    return 0;
+  }
+  const { year, month, day } = getPacificDateParts(date);
+  const currentUtcMidnight = Date.UTC(year, month - 1, day);
+  const startUtcMidnight = Date.UTC(challengeYear, 11, 1);
+  return Math.max(
+    0,
+    Math.round((startUtcMidnight - currentUtcMidnight) / MS_PER_DAY)
+  );
+}
+
+export function getTodayChallengeDay(
+  date: Date = new Date(),
+  challengeYear: number = CHALLENGE_YEAR
+): number {
+  const phase = getChallengePhase(date, challengeYear);
+  if (phase === "pre-season") return 1;
+  if (phase === "post-season") return 31;
+  const { day } = getPacificDateParts(date);
+  return Math.min(31, Math.max(1, day));
 }
 
 export function formatChallengeDateLabel(date: Date = new Date()): string {
   return date.toLocaleDateString("en-US", {
+    timeZone: CHALLENGE_TIMEZONE,
     weekday: "long",
     month: "long",
     day: "numeric",
@@ -88,7 +159,8 @@ export function calculateStreak(progress: ProgressMap, todayDay: number): number
 
 export function calculateParticipantStats(
   progress: ProgressMap,
-  todayDay: number
+  todayDay: number,
+  phase: ChallengePhase = "active"
 ): ParticipantStats {
   let totalPoints = 0;
   let completedDays = 0;
@@ -102,14 +174,17 @@ export function calculateParticipantStats(
 
     if (completed >= workout.target) {
       completedDays++;
-    } else if (d < todayDay) {
+    } else if (phase === "post-season") {
+      incompletePastDays++;
+    } else if (phase === "active" && d < todayDay) {
       incompletePastDays++;
     }
   }
 
   const remainingDays = 31 - completedDays;
   const overallPct = Math.round((completedDays / 31) * 100);
-  const currentStreak = calculateStreak(progress, todayDay);
+  const streakAnchorDay = phase === "post-season" ? 31 : todayDay;
+  const currentStreak = calculateStreak(progress, streakAnchorDay);
 
   return {
     totalPoints,

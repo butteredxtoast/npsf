@@ -38,3 +38,16 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  # Google Sheets Two-Way Sync (server runtime only)
+  - variable: GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON
+    secret: GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON
+    availability:
+      - RUNTIME
+  - variable: GOOGLE_SHEETS_SPREADSHEET_ID
+    value: "1Pui8OGJL8V1wY21PyVZZFjHE4_PhOiPK8QjHBxbZmFg"
+    availability:
+      - RUNTIME
+  - variable: GOOGLE_SHEETS_TAB_NAME
+    value: "tracker"
+    availability:
+      - RUNTIME

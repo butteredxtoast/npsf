@@ -2,18 +2,24 @@
 
 import React, { useState } from "react";
 import { Check, ChevronRight } from "lucide-react";
-import { getCompletedValue, LEGCEMBER_WORKOUTS } from "@/lib/schedule";
+import {
+  getCompletedValue,
+  LEGCEMBER_WORKOUTS,
+  type ChallengePhase,
+} from "@/lib/schedule";
 import type { ProgressMap } from "@/types/legcember";
 
 interface CalendarViewProps {
   progress: ProgressMap;
   todayDay: number;
+  challengePhase?: ChallengePhase;
   onOpenDay: (day: number) => void;
 }
 
 export function CalendarView({
   progress,
   todayDay,
+  challengePhase = "active",
   onOpenDay,
 }: CalendarViewProps) {
   const [showOnlyIncomplete, setShowOnlyIncomplete] = useState(false);
@@ -58,8 +64,14 @@ export function CalendarView({
           {visibleDays.map((workout) => {
             const completed = getCompletedValue(progress, workout.day);
             const isDone = completed >= workout.target;
-            const isPast = workout.day < todayDay;
-            const isToday = workout.day === todayDay;
+            const isPast =
+              challengePhase === "pre-season"
+                ? false
+                : challengePhase === "post-season"
+                  ? true
+                  : workout.day < todayDay;
+            const isToday =
+              challengePhase === "active" && workout.day === todayDay;
 
             let statusDotClass = "bg-stone-300 dark:bg-zinc-600";
             let surfaceClass = "bg-white dark:bg-carbon";

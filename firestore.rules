@@ -69,7 +69,9 @@ service cloud.firestore {
           'totalPoints',
           'completedDays',
           'currentStreak',
-          'updatedAt'
+          'updatedAt',
+          'sheetName',
+          'source'
         ])
         && !('email' in request.resource.data)
         && request.resource.data.userId == userId
@@ -89,6 +91,11 @@ service cloud.firestore {
         && request.resource.data.neighborhood.size() <= 80
         && request.resource.data.onboardedAt is string
         && request.resource.data.onboardedAt.size() <= 40
+        && (!('sheetName' in request.resource.data)
+            || request.resource.data.sheetName == null
+            || (request.resource.data.sheetName is string && request.resource.data.sheetName.size() <= 80))
+        && (!('source' in request.resource.data)
+            || request.resource.data.source in ['app', 'sheet'])
         && request.resource.data.progress is map
         && request.resource.data.progress.size() <= 31
         && request.resource.data.progress.keys().hasOnly([
@@ -115,6 +122,11 @@ service cloud.firestore {
         && request.resource.data.joinPasscode is string
         && request.resource.data.joinPasscode.size() >= 4
         && request.resource.data.joinPasscode.size() <= 64;
+    }
+
+    // Google Sheets two-way sync state & cooldown tracking (admin-only; server uses Admin SDK).
+    match /config/sheetsSync {
+      allow read, write: if isAdmin();
     }
 
     // Private per-user account metadata (email, admin flag, crew approval).
@@ -158,6 +170,17 @@ service cloud.firestore {
       );
 
       allow delete: if isAdmin();
+    }
+
+    // Normalized Sheet row -> UID links (readable by approved crew; mutated by Admin SDK or admins).
+    match /challenges/{year}/sheetLinks/{linkId} {
+      allow read: if isApprovedCrew();
+      allow write: if isAdmin();
+    }
+
+    // 3-way merge snapshots per Sheet row (admin-only; server uses Admin SDK).
+    match /challenges/{year}/sheetSyncMeta/{metaId} {
+      allow read, write: if isAdmin();
     }
   }
 }

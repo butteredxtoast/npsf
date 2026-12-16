@@ -70,12 +70,12 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
 
 ---
 
-### - [ ] `L2`: Mobile Safari & iOS PWA Google Sign-In Fallback (`signInWithRedirect`)
+### - [x] `L2`: Mobile Safari & iOS PWA Google Sign-In Fallback (`signInWithRedirect`)
 - **Type**: Code (`Parallel-safe` with L3, F1, F2, F3)
 - **Why**: Currently `../components/ChallengeContext.tsx` only calls `signInWithPopup()`. On iOS Safari installed to Home Screen (PWA standalone mode) and in-app browsers (Instagram, WhatsApp, Slack), popups are frequently blocked or fail to return auth state.
 - **Key Files**:
   - `../components/ChallengeContext.tsx` (`signInWithGoogle`, auth `useEffect`)
-  - `../components/OnboardingFlow.tsx` (loading/error messaging during redirect return)
+  - `../lib/auth-helpers.ts`, `../lib/__tests__/auth-helpers.test.ts`
 - **Context & Acceptance Criteria**:
   1. Call `getRedirectResult(auth)` on mount inside `ChallengeContext` so returning from a redirect sign-in surfaces any auth errors cleanly and avoids a flicker back to the welcome screen while redirect resolution is pending.
   2. In `signInWithGoogle()`:
@@ -83,18 +83,18 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
   3. Keep `signInWithPopup` as the default on standard desktop browsers (fast, avoids third-party cookie restrictions in Safari/Firefox where `signInWithRedirect` on a separate `firebaseapp.com` domain can break without `/__/auth` proxy — document this tradeoff in code comments).
   4. Add unit tests for auth error handling / fallback selection if extracted to a helper in `../lib`.
 - **Verification**:
-  - `make check` passes.
+  - `make check` passes (11/11 unit tests in `lib/__tests__/auth-helpers.test.ts`).
   - Manual test on iOS Safari + "Add to Home Screen" standalone PWA confirms Google Sign-In succeeds end-to-end.
 
 ---
 
-### - [ ] `L3`: Pre-December, Post-December & Pacific Timezone Date Handling
+### - [x] `L3`: Pre-December, Post-December & Pacific Timezone Date Handling
 - **Type**: Code (`Parallel-safe` with L2, F1, F2)
 - **Why**: Currently `getTodayChallengeDay()` in `../lib/schedule.ts` returns `date.getDate()` regardless of month/year. Outside December 2026 (e.g., testing in November or looking back in January), the app treats today as Day N of Legcember and flags earlier days as "missed."
 - **Key Files**:
   - `../lib/schedule.ts` (`getTodayChallengeDay`, `formatChallengeDateLabel`, `calculateParticipantStats`)
   - `../lib/__tests__/schedule.test.ts`
-  - `../components/ChallengeContext.tsx` (`todayDay` memo)
+  - `../components/ChallengeContext.tsx` (`todayDay` & `challengePhase` with `visibilitychange` refresh)
   - `../components/LegcemberApp.tsx`, `components/OverviewStats.tsx`, `components/CalendarView.tsx`
 - **Context & Acceptance Criteria**:
   1. Compute the current SF local date in **`America/Los_Angeles`** (so crew members traveling or midnight UTC rollovers don't shift days early).
@@ -104,7 +104,7 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
      - **Post-season** (after Dec 31, `CHALLENGE_YEAR`): show a "Legcember 2026 Complete!" summary banner, treat all 31 days as elapsed (`todayDay = 31`), and preserve final leaderboard standings.
   3. Update `ChallengeContext` so `todayDay` refreshes cleanly if a user keeps the PWA open across midnight (e.g., `visibilitychange` listener).
   4. Expand `../lib/__tests__/schedule.test.ts` with tests covering Nov 30, Dec 1, Dec 16, Dec 31, Jan 1, and UTC vs. Pacific Time boundary timestamps.
-- **Verification**: `make check` passes with new date/timezone tests.
+- **Verification**: `make check` passes with 23/23 tests in `lib/__tests__/schedule.test.ts` (verified in local time and `TZ=UTC`).
 
 ---
 
@@ -121,9 +121,9 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
 
 ## Priority 2 — Core Features & Polish
 
-### - [ ] `F1`: Google Sheets Two-Way Sync
+### - [x] `F1`: Google Sheets Two-Way Sync
 - **Type**: Feature (`Parallel-safe` with L2, L3, F2; coordinate with F3 if editing `AdminModal.tsx`)
-- **Status**: Architecture finalized (ready to implement)
+- **Status**: Complete & verified live against Spreadsheet `1Pui8OGJL8V1wY21PyVZZFjHE4_PhOiPK8QjHBxbZmFg` (`tracker` tab) — read/write/restore round-trip passed on `Bill` row, 16/16 unit tests + 11/11 Firestore rules tests passing.
 - **Why**: NPSF crew already tracks Legcember in a shared Google Sheet. A two-way sync keeps the existing sheet and web app seamlessly in sync so crew members can log in either place and see one unified leaderboard.
 - **Actual Sheet Schema** (verified against local `docs/NPSF-Legcember-tracker-sample.csv`, gitignored):
   - **Rows 1–3**: Fixed headers — Row 1 targets (`100x` / `10 minutes`), Row 2 exercises (`Squats`, `Wall sits`, `Glute bridges`, `Lunges` rotation), Row 3 headers (`Name`, `Neighborhood`, `1/12` … `31/12`).
@@ -167,7 +167,7 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
 
 ---
 
-### - [ ] `F2`: PWA Raster Icons & Offline Sync Polish
+### - [x] `F2`: PWA Raster Icons & Offline Sync Polish
 - **Type**: Polish (`Parallel-safe` with L2, L3, F1, F3)
 - **Why**: `../public/manifest.json` and `app/layout.tsx` currently reference only `/favicon.svg`. iOS Safari does not render SVG `apple-touch-icon` files reliably on Home Screen shortcuts, and Chrome prefers explicit `192x192` and `512x512` PNGs for installability.
 - **Key Files**:

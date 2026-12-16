@@ -1,16 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHALLENGE_TIMEZONE,
   LEGCEMBER_WORKOUTS,
   calculateDayPoints,
   calculateParticipantStats,
   calculateStreak,
+  formatChallengeDateLabel,
+  getChallengePhase,
   getCompletedValue,
+  getDaysUntilChallengeStart,
   getOrdinal,
+  getPacificDateParts,
   getTodayChallengeDay,
   getWorkoutForDay,
   isDayComplete,
   roundWorkoutValue,
   sortLeaderboard,
+  type ChallengePhase,
 } from "@/lib/schedule";
 import type { LeaderboardEntry, ProgressMap } from "@/types/legcember";
 
@@ -69,9 +75,140 @@ describe("LEGCEMBER_WORKOUTS and day lookup", () => {
   });
 
   it("extracts challenge day from Date", () => {
-    expect(getTodayChallengeDay(new Date(2026, 11, 1))).toBe(1);
-    expect(getTodayChallengeDay(new Date(2026, 11, 16))).toBe(16);
-    expect(getTodayChallengeDay(new Date(2026, 11, 31))).toBe(31);
+    expect(getTodayChallengeDay(new Date("2026-12-01T12:00:00-08:00"))).toBe(1);
+    expect(getTodayChallengeDay(new Date("2026-12-16T12:00:00-08:00"))).toBe(
+      16
+    );
+    expect(getTodayChallengeDay(new Date("2026-12-31T12:00:00-08:00"))).toBe(
+      31
+    );
+  });
+});
+
+describe("Pacific timezone and challenge phase helpers", () => {
+  it("uses America/Los_Angeles as CHALLENGE_TIMEZONE", () => {
+    expect(CHALLENGE_TIMEZONE).toBe("America/Los_Angeles");
+  });
+
+  it("computes Pacific date parts across UTC midnight boundaries", () => {
+    // 2026-12-02T03:00:00Z is Dec 1 at 7:00 PM PST in San Francisco
+    expect(getPacificDateParts(new Date("2026-12-02T03:00:00Z"))).toEqual({
+      year: 2026,
+      month: 12,
+      day: 1,
+    });
+    // 1 second before Dec 1 Pacific midnight -> still Nov 30
+    expect(getPacificDateParts(new Date("2026-12-01T07:59:59Z"))).toEqual({
+      year: 2026,
+      month: 11,
+      day: 30,
+    });
+    // Exact Dec 1 Pacific midnight
+    expect(getPacificDateParts(new Date("2026-12-01T08:00:00Z"))).toEqual({
+      year: 2026,
+      month: 12,
+      day: 1,
+    });
+    // 1 second before Jan 1 Pacific midnight -> still Dec 31, 2026
+    expect(getPacificDateParts(new Date("2027-01-01T07:59:59Z"))).toEqual({
+      year: 2026,
+      month: 12,
+      day: 31,
+    });
+    // Exact Jan 1, 2027 Pacific midnight
+    expect(getPacificDateParts(new Date("2027-01-01T08:00:00Z"))).toEqual({
+      year: 2027,
+      month: 1,
+      day: 1,
+    });
+  });
+
+  it("determines challenge phase across Nov 30, Dec 1, Dec 16, Dec 31, and Jan 1", () => {
+    const prePriorYear: ChallengePhase = getChallengePhase(
+      new Date("2025-12-15T20:00:00Z"),
+      2026
+    );
+    expect(prePriorYear).toBe("pre-season");
+    expect(getChallengePhase(new Date("2026-11-30T20:00:00Z"), 2026)).toBe(
+      "pre-season"
+    );
+    expect(getChallengePhase(new Date("2026-12-01T07:59:59Z"), 2026)).toBe(
+      "pre-season"
+    );
+    expect(getChallengePhase(new Date("2026-12-01T08:00:00Z"), 2026)).toBe(
+      "active"
+    );
+    expect(getChallengePhase(new Date("2026-12-16T20:00:00Z"), 2026)).toBe(
+      "active"
+    );
+    expect(getChallengePhase(new Date("2027-01-01T07:59:59Z"), 2026)).toBe(
+      "active"
+    );
+    expect(getChallengePhase(new Date("2027-01-01T08:00:00Z"), 2026)).toBe(
+      "post-season"
+    );
+  });
+
+  it("counts calendar days in Pacific Time until Dec 1 start and returns 0 once active or post-season", () => {
+    expect(
+      getDaysUntilChallengeStart(new Date("2026-11-30T10:00:00Z"), 2026)
+    ).toBe(1);
+    expect(
+      getDaysUntilChallengeStart(new Date("2026-12-01T07:59:59Z"), 2026)
+    ).toBe(1);
+    expect(
+      getDaysUntilChallengeStart(new Date("2026-11-20T20:00:00Z"), 2026)
+    ).toBe(11);
+    // Across November DST fallback (Oct 31 PDT -> Dec 1 PST is 31 calendar days)
+    expect(
+      getDaysUntilChallengeStart(new Date("2026-10-31T20:00:00Z"), 2026)
+    ).toBe(31);
+    expect(
+      getDaysUntilChallengeStart(new Date("2026-12-01T08:00:00Z"), 2026)
+    ).toBe(0);
+    expect(
+      getDaysUntilChallengeStart(new Date("2026-12-16T20:00:00Z"), 2026)
+    ).toBe(0);
+    expect(
+      getDaysUntilChallengeStart(new Date("2026-12-31T20:00:00Z"), 2026)
+    ).toBe(0);
+    expect(
+      getDaysUntilChallengeStart(new Date("2027-01-01T08:00:00Z"), 2026)
+    ).toBe(0);
+  });
+
+  it("clamps getTodayChallengeDay to 1 in pre-season, Pacific day in active December, and 31 in post-season", () => {
+    // Pre-season (even when day-of-month is 15 or 30!)
+    expect(getTodayChallengeDay(new Date("2026-11-15T20:00:00Z"), 2026)).toBe(
+      1
+    );
+    expect(getTodayChallengeDay(new Date("2026-12-01T07:59:59Z"), 2026)).toBe(
+      1
+    );
+    // Active December (including UTC rollover where SF is still Dec 1)
+    expect(getTodayChallengeDay(new Date("2026-12-02T03:00:00Z"), 2026)).toBe(
+      1
+    );
+    expect(getTodayChallengeDay(new Date("2026-12-16T20:00:00Z"), 2026)).toBe(
+      16
+    );
+    expect(getTodayChallengeDay(new Date("2027-01-01T07:59:59Z"), 2026)).toBe(
+      31
+    );
+    // Post-season (even when day-of-month is Jan 1 or Jan 10!)
+    expect(getTodayChallengeDay(new Date("2027-01-01T08:00:00Z"), 2026)).toBe(
+      31
+    );
+    expect(getTodayChallengeDay(new Date("2027-01-10T20:00:00Z"), 2026)).toBe(
+      31
+    );
+  });
+
+  it("formats challenge date label in Pacific Time", () => {
+    // 2026-12-02T03:00:00Z is Tuesday, December 1 in America/Los_Angeles
+    expect(formatChallengeDateLabel(new Date("2026-12-02T03:00:00Z"))).toBe(
+      "Tuesday, December 1"
+    );
   });
 });
 
@@ -193,6 +330,60 @@ describe("calculateParticipantStats", () => {
       currentStreak: 31,
       incompletePastDays: 0,
     });
+  });
+
+  it("reports 0 incompletePastDays in pre-season regardless of todayDay", () => {
+    const emptyStats = calculateParticipantStats({}, 15, "pre-season");
+    expect(emptyStats).toEqual({
+      totalPoints: 0,
+      completedDays: 0,
+      remainingDays: 31,
+      overallPct: 0,
+      currentStreak: 0,
+      incompletePastDays: 0,
+    });
+
+    const warmupStats = calculateParticipantStats(
+      { 1: 100, 2: 5 },
+      1,
+      "pre-season"
+    );
+    expect(warmupStats).toEqual({
+      totalPoints: 150,
+      completedDays: 1,
+      remainingDays: 30,
+      overallPct: Math.round((1 / 31) * 100),
+      currentStreak: 1,
+      incompletePastDays: 0,
+    });
+  });
+
+  it("counts every incomplete day 1..31 as missed and anchors streak at day 31 in post-season", () => {
+    const progress: ProgressMap = {
+      29: 100, // complete (Squats)
+      30: 10, // complete (Wall sits)
+      31: 100, // complete (Glute bridges)
+    };
+
+    const stats = calculateParticipantStats(progress, 31, "post-season");
+    expect(stats).toEqual({
+      totalPoints: 300,
+      completedDays: 3,
+      remainingDays: 28,
+      overallPct: Math.round((3 / 31) * 100),
+      currentStreak: 3,
+      incompletePastDays: 28,
+    });
+
+    // Even when day 31 itself is incomplete, post-season counts day 31 in incompletePastDays
+    const missingDay31 = calculateParticipantStats(
+      { 1: 100, 30: 10, 31: 50 },
+      10,
+      "post-season"
+    );
+    expect(missingDay31.completedDays).toBe(2);
+    expect(missingDay31.incompletePastDays).toBe(29);
+    expect(missingDay31.currentStreak).toBe(1); // counts back from day 31 (day 30 complete)
   });
 });
 
