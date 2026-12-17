@@ -164,7 +164,13 @@ test.describe("NPSF Legcember E2E smoke tests", () => {
     ).toBeVisible();
 
     const passcodeInput = page.locator("#crewPasscodeInput");
+    await expect(passcodeInput).toHaveAttribute("type", "password");
     await passcodeInput.fill("wrong-passcode");
+    await page.getByRole("button", { name: /show passcode/i }).click();
+    await expect(passcodeInput).toHaveAttribute("type", "text");
+    await page.getByRole("button", { name: /hide passcode/i }).click();
+    await expect(passcodeInput).toHaveAttribute("type", "password");
+
     await page.getByRole("button", { name: /unlock challenge/i }).click();
     await expect(
       page.getByText(/that passcode didn't match/i)

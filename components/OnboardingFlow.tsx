@@ -7,6 +7,8 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Flame,
   KeyRound,
@@ -60,6 +62,7 @@ export function OnboardingFlow() {
 
   // Crew passcode gate state
   const [passcode, setPasscode] = useState("");
+  const [showPasscode, setShowPasscode] = useState(false);
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
 
   // Google Sheet row selection state (required when Sheets sync is configured)
@@ -84,6 +87,7 @@ export function OnboardingFlow() {
 
   // Reset local wizard progress if user signs out or switches accounts
   useEffect(() => {
+    setShowPasscode(false);
     setSheetSelection("");
     setSheetStepConfirmed(false);
     setSheetLinkError(null);
@@ -398,20 +402,37 @@ export function OnboardingFlow() {
                         NPSF CREW PASSCODE{" "}
                         <span className="text-rust dark:text-coral">*</span>
                       </label>
-                      <input
-                        type="password"
-                        id="crewPasscodeInput"
-                        required
-                        autoFocus
-                        autoComplete="off"
-                        value={passcode}
-                        onChange={(e) => {
-                          setPasscode(e.target.value);
-                          setPasscodeError(null);
-                        }}
-                        placeholder="Enter shared group password"
-                        className="w-full px-4 py-3 rounded-[11px] bg-alabaster dark:bg-asphalt text-zinc-900 dark:text-white font-mono text-sm font-medium placeholder:font-sans placeholder:text-stone-400 dark:placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-rust dark:focus:ring-volt transition"
-                      />
+                      <div className="relative">
+                        <input
+                          type={showPasscode ? "text" : "password"}
+                          id="crewPasscodeInput"
+                          required
+                          autoFocus
+                          autoComplete="off"
+                          value={passcode}
+                          onChange={(e) => {
+                            setPasscode(e.target.value);
+                            setPasscodeError(null);
+                          }}
+                          placeholder="Enter shared group password"
+                          className="w-full pl-4 pr-11 py-3 rounded-[11px] bg-alabaster dark:bg-asphalt text-zinc-900 dark:text-white font-mono text-sm font-medium placeholder:font-sans placeholder:text-stone-400 dark:placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-rust dark:focus:ring-volt transition"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPasscode((prev) => !prev)}
+                          aria-label={
+                            showPasscode ? "Hide passcode" : "Show passcode"
+                          }
+                          aria-pressed={showPasscode}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-stone-400 dark:text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition cursor-pointer"
+                        >
+                          {showPasscode ? (
+                            <EyeOff className="w-4 h-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="w-4 h-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
                     </div>
 
                     {passcodeError && (
