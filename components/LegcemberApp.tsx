@@ -30,6 +30,10 @@ import {
   getWorkoutForDay,
   isDayComplete,
 } from "@/lib/schedule";
+import {
+  isOnboardingSheetCheckPending,
+  resolveOnboardingStep,
+} from "@/lib/onboarding";
 import { CHALLENGE_YEAR, type AppTab } from "@/types/legcember";
 
 function getChallengeDateSnapshot(now: Date = new Date()) {
@@ -51,6 +55,7 @@ export function LegcemberApp() {
     progress,
     leaderboard,
     userRank,
+    sheetsConfigStatus,
     setDayProgress,
   } = useChallenge();
 
@@ -135,7 +140,15 @@ export function LegcemberApp() {
     });
   }, []);
 
-  if (!isReady) {
+  const sheetCheckPending = isOnboardingSheetCheckPending({
+    hasAuthUser: Boolean(authUser),
+    isCrewApproved,
+    hasProfile: Boolean(profile),
+    hasSheetLink: Boolean(profile?.sheetName),
+    sheetsConfigStatus,
+  });
+
+  if (!isReady || sheetCheckPending) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-alabaster dark:bg-asphalt">
         <div className="w-8 h-8 rounded-full border-2 border-rust dark:border-volt border-t-transparent animate-spin" />
@@ -143,7 +156,16 @@ export function LegcemberApp() {
     );
   }
 
-  if (!authUser || !isCrewApproved || !profile) {
+  const onboardingStep = resolveOnboardingStep({
+    hasAuthUser: Boolean(authUser),
+    isCrewApproved,
+    hasProfile: Boolean(profile),
+    hasSheetLink: Boolean(profile?.sheetName),
+    sheetsConfigStatus,
+    sheetStepConfirmed: false,
+  });
+
+  if (onboardingStep !== "complete" || !authUser || !profile) {
     return <OnboardingFlow />;
   }
 

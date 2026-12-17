@@ -286,4 +286,118 @@ test.describe("NPSF Legcember E2E smoke tests", () => {
       page.getByRole("button", { name: /save passcode/i })
     ).toBeVisible();
   });
+
+  test("requires Google Sheet row selection during onboarding when Sheets sync is configured", async ({
+    page,
+  }) => {
+    let linkPayload: { mode?: string; sheetName?: string } | null = null;
+
+    await page.route("**/api/sheets/roster", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          configured: true,
+          mySheetName: null,
+          roster: [
+            {
+              rawName: "Bill",
+              normalizedKey: "bill",
+              neighborhood: "Marina",
+              claimedByUid: null,
+              claimed: false,
+            },
+            {
+              rawName: "Caroline",
+              normalizedKey: "caroline",
+              neighborhood: "Mission",
+              claimedByUid: "other-uid",
+              claimed: true,
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.route("**/api/sheets/link", async (route) => {
+      linkPayload = route.request().postDataJSON() as {
+        mode?: string;
+        sheetName?: string;
+      };
+      // Mirror what the real server route writes to Firestore participant doc
+      const docs = await fetchFirestoreParticipants();
+      const targetDoc = docs[0] as { name?: string } | undefined;
+      if (targetDoc?.name) {
+        const docPath = targetDoc.name.split("/documents/")[1];
+        if (docPath) {
+          await fetch(
+            `${FIRESTORE_EMULATOR_URL}/v1/projects/${PROJECT_ID}/databases/(default)/documents/${docPath}?updateMask.fieldPaths=sheetName`,
+            {
+              method: "PATCH",
+              headers: {
+                Authorization: "Bearer owner",
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                fields: {
+                  sheetName: { stringValue: linkPayload.sheetName ?? "Bill" },
+                },
+              }),
+            }
+          );
+        }
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          configured: true,
+          sheetName: linkPayload.sheetName ?? "Bill",
+          mergedProgress: {},
+        }),
+      });
+    });
+
+    await page.goto("/");
+    await signInNewAccountViaEmulatorPopup(page);
+
+    // Step 1 of 3: Crew Passcode Gate
+    await expect(
+      page.getByRole("heading", { name: /Enter Crew Passcode/i })
+    ).toBeVisible();
+    await page.locator("#crewPasscodeInput").fill(E2E_PASSCODE);
+    await page.getByRole("button", { name: /unlock challenge/i }).click();
+
+    // Step 2 of 3: Mandatory Sheet Row Selection
+    await expect(
+      page.getByRole("heading", { name: /Find Yourself on the Crew Sheet/i })
+    ).toBeVisible();
+    const continueBtn = page.getByRole("button", {
+      name: /continue to profile/i,
+    });
+    await expect(continueBtn).toBeDisabled();
+
+    await page.locator("#sheetRowSelect").selectOption("Bill");
+    await expect(continueBtn).toBeEnabled();
+    await continueBtn.click();
+
+    // Step 3 of 3: Profile Setup (with prefilled neighborhood & sheet pill)
+    await expect(
+      page.getByRole("heading", { name: /Who's joining the challenge/i })
+    ).toBeVisible();
+    await expect(page.getByText(/Syncing with Sheet row: Bill/i)).toBeVisible();
+    await expect(page.locator("#neighborhoodInput")).toHaveValue(
+      "Marina / Crissy Field"
+    );
+
+    await page.locator("#firstNameInput").fill("Bill");
+    await page.locator("#lastNameInput").fill("K");
+    await page.getByRole("button", { name: /start legcember/i }).click();
+
+    // Lands on Dashboard after claiming row
+    await expect(
+      page.getByRole("heading", { name: /Welcome back, Bill/i })
+    ).toBeVisible();
+    expect(linkPayload).toMatchObject({ mode: "claim", sheetName: "Bill" });
+  });
 });

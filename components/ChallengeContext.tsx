@@ -29,9 +29,11 @@ import {
   isFirebaseConfigured,
 } from "@/lib/firebase";
 import {
+  fetchSheetRoster,
   triggerSheetPullSync,
   triggerSheetRowSync,
 } from "@/lib/sheets-client";
+import type { SheetsConfigStatus } from "@/lib/onboarding";
 import {
   clearLocalUserCache,
   fetchParticipantFromFirestore,
@@ -57,6 +59,7 @@ import type {
   ParticipantProfile,
   ParticipantStats,
   ProgressMap,
+  SheetRosterEntry,
   UserAccount,
 } from "@/types/legcember";
 
@@ -84,6 +87,10 @@ interface ChallengeContextValue {
   leaderboard: LeaderboardEntry[];
   userRank: number | null;
   syncStatus: "idle" | "syncing" | "synced" | "error";
+  sheetsConfigStatus: SheetsConfigStatus;
+  sheetRoster: SheetRosterEntry[];
+  sheetRosterError: string | null;
+  reloadSheetRoster: () => Promise<void>;
   signInWithGoogle: () => Promise<boolean>;
   submitCrewPasscode: (
     passcode: string
@@ -108,6 +115,10 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<
     "idle" | "syncing" | "synced" | "error"
   >("idle");
+  const [sheetsConfigStatus, setSheetsConfigStatus] =
+    useState<SheetsConfigStatus>("idle");
+  const [sheetRoster, setSheetRoster] = useState<SheetRosterEntry[]>([]);
+  const [sheetRosterError, setSheetRosterError] = useState<string | null>(null);
   const [todayDay, setTodayDay] = useState<number>(() => getTodayChallengeDay());
   const [challengePhase, setChallengePhase] = useState<ChallengePhase>(() =>
     getChallengePhase()
@@ -289,6 +300,51 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
       console.error("Failed to refresh participant from Firestore:", err);
     }
   }, [authUser, isCrewApproved]);
+
+  const reloadSheetRoster = useCallback(async () => {
+    if (!firebaseEnabled || !authUser || !isCrewApproved) {
+      setSheetsConfigStatus("idle");
+      setSheetRoster([]);
+      setSheetRosterError(null);
+      return;
+    }
+
+    setSheetsConfigStatus("loading");
+    setSheetRosterError(null);
+    try {
+      const res = await fetchSheetRoster();
+      if (res.configured) {
+        setSheetRoster(res.roster);
+        setSheetsConfigStatus("configured");
+      } else {
+        setSheetRoster([]);
+        setSheetsConfigStatus("unconfigured");
+      }
+    } catch (err) {
+      setSheetRoster([]);
+      setSheetsConfigStatus("error");
+      setSheetRosterError(
+        err instanceof Error
+          ? err.message
+          : "Could not load the NPSF Google Sheet roster."
+      );
+    }
+  }, [firebaseEnabled, authUser, isCrewApproved]);
+
+  // Check whether Google Sheets row linking is required for approved crew without a linked row
+  const hasLinkedSheet = Boolean(profile?.sheetName);
+  useEffect(() => {
+    if (!firebaseEnabled || !authUser || !isCrewApproved) {
+      setSheetsConfigStatus("idle");
+      setSheetRoster([]);
+      setSheetRosterError(null);
+      return;
+    }
+    if (hasLinkedSheet) {
+      return;
+    }
+    void reloadSheetRoster();
+  }, [firebaseEnabled, authUser, isCrewApproved, hasLinkedSheet, reloadSheetRoster]);
 
   // Background throttled two-way Google Sheets pull once per approved crew session
   useEffect(() => {
@@ -534,6 +590,10 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
         leaderboard,
         userRank,
         syncStatus,
+        sheetsConfigStatus,
+        sheetRoster,
+        sheetRosterError,
+        reloadSheetRoster,
         signInWithGoogle,
         submitCrewPasscode,
         signOut,

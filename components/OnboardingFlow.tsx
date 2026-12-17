@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   ChevronDown,
@@ -11,12 +12,16 @@ import {
   KeyRound,
   Layers,
   LogOut,
+  RefreshCw,
   Users,
 } from "lucide-react";
 import { AppHeader } from "./AppHeader";
 import { useChallenge } from "./ChallengeContext";
-import { fetchSheetRoster, linkSheetRow } from "@/lib/sheets-client";
-import { SF_NEIGHBORHOODS, type SheetRosterEntry } from "@/types/legcember";
+import { matchSfNeighborhood, resolveOnboardingStep } from "@/lib/onboarding";
+import { linkSheetRow } from "@/lib/sheets-client";
+import { SF_NEIGHBORHOODS } from "@/types/legcember";
+
+const CREATE_NEW_ROW_VALUE = "__CREATE__";
 
 function splitDisplayName(displayName?: string | null): {
   firstName: string;
@@ -38,6 +43,12 @@ export function OnboardingFlow() {
     isCrewApproved,
     authError,
     clearAuthError,
+    profile,
+    progress,
+    sheetsConfigStatus,
+    sheetRoster,
+    sheetRosterError,
+    reloadSheetRoster,
     signInWithGoogle,
     submitCrewPasscode,
     signOut,
@@ -51,16 +62,16 @@ export function OnboardingFlow() {
   const [passcode, setPasscode] = useState("");
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
 
+  // Google Sheet row selection state (required when Sheets sync is configured)
+  const [sheetSelection, setSheetSelection] = useState("");
+  const [sheetStepConfirmed, setSheetStepConfirmed] = useState(false);
+  const [sheetLinkError, setSheetLinkError] = useState<string | null>(null);
+
   // Participant profile state
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [handle, setHandle] = useState("");
   const [neighborhood, setNeighborhood] = useState<string>(SF_NEIGHBORHOODS[4]);
-
-  // Optional one-time Google Sheet row linking state
-  const [sheetConfigured, setSheetConfigured] = useState(false);
-  const [sheetRoster, setSheetRoster] = useState<SheetRosterEntry[]>([]);
-  const [sheetSelection, setSheetSelection] = useState("");
 
   // Pre-fill display name from Google account (intentionally NOT pre-filling private email into public handle!)
   useEffect(() => {
@@ -71,27 +82,27 @@ export function OnboardingFlow() {
     }
   }, [authUser]);
 
-  // Load Google Sheet Column A roster once the user is crew-approved
+  // Reset local wizard progress if user signs out or switches accounts
   useEffect(() => {
-    if (!authUser || !isCrewApproved) return;
-    let cancelled = false;
+    setSheetSelection("");
+    setSheetStepConfirmed(false);
+    setSheetLinkError(null);
+  }, [authUser?.uid]);
 
-    fetchSheetRoster()
-      .then((res) => {
-        if (cancelled) return;
-        if (res.configured) {
-          setSheetConfigured(true);
-          setSheetRoster(res.roster);
-        }
-      })
-      .catch(() => {
-        // Silently ignore if Sheets isn't configured or unreachable
-      });
+  const resolvedStep = resolveOnboardingStep({
+    hasAuthUser: Boolean(authUser),
+    isCrewApproved,
+    hasProfile: Boolean(profile),
+    hasSheetLink: Boolean(profile?.sheetName),
+    sheetsConfigStatus,
+    sheetStepConfirmed,
+  });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [authUser, isCrewApproved]);
+  // Avoid flashing back to sheet-link for ~400ms between saveProfile() and linkSheetRow() completing
+  const currentStep =
+    isSubmitting && sheetStepConfirmed && resolvedStep === "sheet-link"
+      ? "profile"
+      : resolvedStep;
 
   const handleGoogleClick = async () => {
     clearAuthError();
@@ -111,20 +122,92 @@ export function OnboardingFlow() {
     setIsSubmitting(false);
   };
 
+  const handleSheetStepSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSheetLinkError(null);
+
+    if (!sheetSelection) {
+      setSheetLinkError(
+        "Please select your name from the sheet or choose to add a new row."
+      );
+      return;
+    }
+
+    // Existing crew member who already created a profile prior to Sheets sync:
+    // link immediately and enter the dashboard.
+    if (profile) {
+      setIsSubmitting(true);
+      try {
+        if (sheetSelection === CREATE_NEW_ROW_VALUE) {
+          await linkSheetRow({
+            mode: "create",
+            sheetName: profile.displayName,
+            profile,
+            progress,
+          });
+        } else {
+          await linkSheetRow({
+            mode: "claim",
+            sheetName: sheetSelection,
+            profile,
+            progress,
+          });
+        }
+        await refreshParticipant();
+      } catch (err) {
+        setSheetLinkError(
+          err instanceof Error
+            ? err.message
+            : "Could not link your Google Sheet row. Please try again."
+        );
+        void reloadSheetRoster();
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
+    // New crew member: pre-fill neighborhood (and fallback name) from selected row,
+    // then proceed to Step 3 (Profile confirmation).
+    if (sheetSelection !== CREATE_NEW_ROW_VALUE) {
+      const matchedRow = sheetRoster.find(
+        (entry) => entry.rawName === sheetSelection
+      );
+      if (matchedRow) {
+        if (matchedRow.neighborhood) {
+          setNeighborhood((prev) =>
+            matchSfNeighborhood(matchedRow.neighborhood, SF_NEIGHBORHOODS, prev)
+          );
+        }
+        if (!firstName.trim()) {
+          const parsed = splitDisplayName(matchedRow.rawName);
+          if (parsed.firstName) setFirstName(parsed.firstName);
+          if (parsed.lastName && !lastName.trim()) {
+            setLastName(parsed.lastName);
+          }
+        }
+      }
+    }
+
+    setSheetStepConfirmed(true);
+  };
+
   const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firstName.trim() || !lastName.trim()) return;
+    setSheetLinkError(null);
     setIsSubmitting(true);
-    const savedProfile = await saveProfile({
-      firstName,
-      lastName,
-      handle: handle.trim() || null,
-      neighborhood,
-    });
 
-    if (sheetConfigured && sheetSelection) {
-      try {
-        if (sheetSelection === "__CREATE__") {
+    try {
+      const savedProfile = await saveProfile({
+        firstName,
+        lastName,
+        handle: handle.trim() || null,
+        neighborhood,
+      });
+
+      if (sheetsConfigStatus === "configured" && sheetSelection) {
+        if (sheetSelection === CREATE_NEW_ROW_VALUE) {
           await linkSheetRow({
             mode: "create",
             sheetName: savedProfile.displayName,
@@ -138,20 +221,28 @@ export function OnboardingFlow() {
           });
         }
         await refreshParticipant();
-      } catch (err) {
-        console.error("Optional Google Sheet link during onboarding failed:", err);
       }
+    } catch (err) {
+      setSheetLinkError(
+        err instanceof Error
+          ? err.message
+          : "Profile saved, but linking your Google Sheet row failed. Please choose your row again."
+      );
+      setSheetStepConfirmed(false);
+      void reloadSheetRoster();
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setIsSubmitting(false);
   };
 
-  // Determine exact step directly from auth & approval state
-  const currentStep: "welcome" | "passcode" | "profile" = !authUser
-    ? "welcome"
-    : !isCrewApproved
-      ? "passcode"
-      : "profile";
+  const selectedSheetLabel =
+    sheetSelection === CREATE_NEW_ROW_VALUE
+      ? "Creating a new Google Sheet row"
+      : sheetSelection
+        ? `Syncing with Sheet row: ${sheetSelection.trim()}`
+        : null;
+
+  const totalSteps = sheetsConfigStatus === "unconfigured" ? 2 : 3;
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-between bg-alabaster dark:bg-asphalt transition-colors duration-300">
@@ -280,8 +371,13 @@ export function OnboardingFlow() {
             <section className="step-animate space-y-6 flex-1 flex flex-col justify-between px-5 pt-7 pb-10">
               <div className="space-y-6">
                 <div className="space-y-2">
-                  <div className="w-11 h-11 rounded-[11px] bg-rust/15 dark:bg-volt/15 text-rust dark:text-volt flex items-center justify-center mb-3">
-                    <KeyRound className="w-5 h-5" />
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-11 h-11 rounded-[11px] bg-rust/15 dark:bg-volt/15 text-rust dark:text-volt flex items-center justify-center">
+                      <KeyRound className="w-5 h-5" />
+                    </div>
+                    <span className="font-mono text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-white dark:bg-carbon text-stone-500 dark:text-zinc-400">
+                      Step 1 of {totalSteps}
+                    </span>
                   </div>
                   <h2 className="font-display text-3xl font-semibold tracking-tight text-zinc-900 dark:text-white leading-snug">
                     Enter Crew Passcode
@@ -356,11 +452,186 @@ export function OnboardingFlow() {
             </section>
           )}
 
-          {/* STEP 3: PARTICIPANT PROFILE SETUP */}
+          {/* STEP 3: LINK OR CREATE GOOGLE SHEET ROW (REQUIRED WHEN CONFIGURED) */}
+          {currentStep === "sheet-link" && (
+            <section className="step-animate space-y-6 flex-1 flex flex-col justify-between px-5 pt-7 pb-10">
+              <div className="space-y-6">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-11 h-11 rounded-[11px] bg-teal/15 dark:bg-volt/15 text-teal dark:text-volt flex items-center justify-center">
+                      <FileSpreadsheet className="w-5 h-5" />
+                    </div>
+                    <span className="font-mono text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-white dark:bg-carbon text-stone-500 dark:text-zinc-400">
+                      {profile ? "One-Time Setup" : `Step 2 of ${totalSteps}`}
+                    </span>
+                  </div>
+                  <h2 className="font-display text-3xl font-semibold tracking-tight text-zinc-900 dark:text-white leading-snug">
+                    {profile
+                      ? "Link Your Crew Sheet Row"
+                      : "Find Yourself on the Crew Sheet"}
+                  </h2>
+                  <p className="text-sm font-normal text-stone-600 dark:text-zinc-400 leading-normal">
+                    Select your name from the NPSF Legcember Google Sheet — or
+                    add a new row — so your workouts sync two-way with zero
+                    duplicates on the leaderboard.
+                  </p>
+                </div>
+
+                {sheetsConfigStatus === "idle" ||
+                sheetsConfigStatus === "loading" ? (
+                  <div className="bg-white dark:bg-carbon rounded-[17px] p-8 flex flex-col items-center justify-center gap-3 text-center shadow-sm dark:shadow-none">
+                    <div className="w-7 h-7 rounded-full border-2 border-rust dark:border-volt border-t-transparent animate-spin" />
+                    <p className="text-xs font-medium text-stone-500 dark:text-zinc-400">
+                      Loading the NPSF Google Sheet roster…
+                    </p>
+                  </div>
+                ) : sheetsConfigStatus === "error" ? (
+                  <div className="space-y-3">
+                    <div className="bg-white dark:bg-carbon rounded-[17px] p-5 space-y-3 shadow-sm dark:shadow-none">
+                      <p className="text-xs font-medium text-rust dark:text-coral">
+                        {sheetRosterError ||
+                          "Could not reach the Google Sheet right now."}
+                      </p>
+                      <p className="text-xs text-stone-500 dark:text-zinc-400 leading-normal">
+                        Try reloading the sheet list, or continue and link your
+                        row later from Profile.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void reloadSheetRoster()}
+                      className="w-full py-4 rounded-full bg-rust dark:bg-volt hover:bg-rust-hover dark:hover:bg-volt-hover text-white dark:text-zinc-950 font-display font-semibold text-base tracking-tight shadow-lg shadow-rust/25 dark:shadow-volt/20 active:scale-[0.99] transition flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      <span>Retry Loading Sheet</span>
+                    </button>
+                    {!profile && (
+                      <button
+                        type="button"
+                        onClick={() => setSheetStepConfirmed(true)}
+                        className="w-full py-2.5 rounded-full text-stone-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white font-mono text-xs font-semibold transition cursor-pointer"
+                      >
+                        Continue without linking for now
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <form onSubmit={handleSheetStepSubmit} className="space-y-4">
+                    <div className="bg-white dark:bg-carbon rounded-[17px] p-5 space-y-4 shadow-sm dark:shadow-none">
+                      <div>
+                        <label
+                          htmlFor="sheetRowSelect"
+                          className="font-sans text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400 block mb-1.5"
+                        >
+                          YOUR GOOGLE SHEET ROW{" "}
+                          <span className="text-rust dark:text-coral">*</span>
+                        </label>
+                        <div className="relative">
+                          <select
+                            id="sheetRowSelect"
+                            required
+                            value={sheetSelection}
+                            onChange={(e) => {
+                              setSheetSelection(e.target.value);
+                              setSheetLinkError(null);
+                            }}
+                            className="w-full px-4 py-3 rounded-[11px] bg-alabaster dark:bg-asphalt text-zinc-900 dark:text-white font-sans text-sm font-medium appearance-none focus:outline-none focus:ring-2 focus:ring-rust dark:focus:ring-volt transition"
+                          >
+                            <option value="" disabled>
+                              Select your name from the sheet…
+                            </option>
+                            {sheetRoster.map((entry) => {
+                              const claimedByOther =
+                                entry.claimed &&
+                                entry.claimedByUid !== authUser?.uid;
+                              const labelName = entry.rawName.trim();
+                              const hoodSuffix =
+                                entry.neighborhood &&
+                                entry.neighborhood !== "SF"
+                                  ? ` · ${entry.neighborhood}`
+                                  : "";
+                              return (
+                                <option
+                                  key={entry.normalizedKey}
+                                  value={entry.rawName}
+                                  disabled={claimedByOther}
+                                >
+                                  {labelName}
+                                  {hoodSuffix}
+                                  {claimedByOther ? " (Already linked)" : ""}
+                                </option>
+                              );
+                            })}
+                            <option value={CREATE_NEW_ROW_VALUE}>
+                              I&apos;m not on the sheet yet — add my new row
+                            </option>
+                          </select>
+                          <ChevronDown className="w-4 h-4 text-stone-400 dark:text-zinc-500 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+                        </div>
+                        <p className="text-[11px] text-stone-500 dark:text-zinc-400 mt-2 leading-normal">
+                          Claiming your existing name automatically imports any
+                          reps already logged on the Sheet into your account.
+                        </p>
+                      </div>
+
+                      {sheetLinkError && (
+                        <p className="text-xs font-medium text-rust dark:text-coral">
+                          {sheetLinkError}
+                        </p>
+                      )}
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isSubmitting || !sheetSelection}
+                      className="w-full py-4 rounded-full bg-rust dark:bg-volt hover:bg-rust-hover dark:hover:bg-volt-hover text-white dark:text-zinc-950 font-display font-semibold text-base tracking-tight shadow-lg shadow-rust/25 dark:shadow-volt/20 active:scale-[0.99] transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                    >
+                      <span>
+                        {isSubmitting
+                          ? "Linking Sheet Row…"
+                          : profile
+                            ? "Link Sheet Row & Continue"
+                            : "Continue to Profile"}
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => signOut()}
+                      className="w-full py-2.5 rounded-full text-stone-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white font-mono text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Use a different Google account</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* STEP 4: PARTICIPANT PROFILE SETUP */}
           {currentStep === "profile" && (
             <section className="step-animate space-y-6 flex-1 flex flex-col justify-between px-5 pt-7 pb-10">
               <div className="space-y-6">
                 <div className="space-y-2">
+                  <div className="flex items-center justify-between mb-1">
+                    {sheetsConfigStatus === "configured" ? (
+                      <button
+                        type="button"
+                        onClick={() => setSheetStepConfirmed(false)}
+                        className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-stone-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>Change sheet row</span>
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    <span className="font-mono text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-white dark:bg-carbon text-stone-500 dark:text-zinc-400">
+                      Step {totalSteps} of {totalSteps}
+                    </span>
+                  </div>
                   <h2 className="font-display text-3xl font-semibold tracking-tight text-zinc-900 dark:text-white leading-snug">
                     Who&apos;s joining the challenge?
                   </h2>
@@ -371,6 +642,22 @@ export function OnboardingFlow() {
                 </div>
 
                 <form onSubmit={handleProfileSubmit} className="space-y-4">
+                  {selectedSheetLabel && (
+                    <div className="px-4 py-2.5 rounded-[11px] bg-teal/10 dark:bg-volt/10 text-teal dark:text-volt flex items-center justify-between gap-2 text-xs font-medium">
+                      <span className="flex items-center gap-2 min-w-0 truncate">
+                        <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{selectedSheetLabel}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSheetStepConfirmed(false)}
+                        className="font-mono text-[11px] font-bold underline underline-offset-2 shrink-0 cursor-pointer"
+                      >
+                        Change
+                      </button>
+                    </div>
+                  )}
+
                   <div className="bg-white dark:bg-carbon rounded-[17px] p-5 space-y-4 shadow-sm dark:shadow-none">
                     <div>
                       <label
@@ -458,63 +745,13 @@ export function OnboardingFlow() {
                         <ChevronDown className="w-4 h-4 text-stone-400 dark:text-zinc-500 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
                       </div>
                     </div>
-
-                    {sheetConfigured && (
-                      <div className="pt-2 border-t border-stone-200/80 dark:border-zinc-800/80">
-                        <label
-                          htmlFor="sheetRowSelect"
-                          className="font-sans text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400 flex items-center gap-1.5 mb-1.5"
-                        >
-                          <FileSpreadsheet className="w-3.5 h-3.5 text-teal dark:text-volt" />
-                          <span>Link your Legcember Google Sheet row</span>
-                          <span className="text-stone-400 dark:text-zinc-600 font-normal">
-                            (OPTIONAL)
-                          </span>
-                        </label>
-                        <div className="relative">
-                          <select
-                            id="sheetRowSelect"
-                            value={sheetSelection}
-                            onChange={(e) => setSheetSelection(e.target.value)}
-                            className="w-full px-4 py-3 rounded-[11px] bg-alabaster dark:bg-asphalt text-zinc-900 dark:text-white font-sans text-sm font-medium appearance-none focus:outline-none focus:ring-2 focus:ring-rust dark:focus:ring-volt transition"
-                          >
-                            <option value="">
-                              Skip for now (link later in Profile)
-                            </option>
-                            {sheetRoster.map((entry) => {
-                              const claimedByOther =
-                                entry.claimed &&
-                                entry.claimedByUid !== authUser?.uid;
-                              const labelName = entry.rawName.trim();
-                              const hoodSuffix =
-                                entry.neighborhood && entry.neighborhood !== "SF"
-                                  ? ` · ${entry.neighborhood}`
-                                  : "";
-                              return (
-                                <option
-                                  key={entry.normalizedKey}
-                                  value={entry.rawName}
-                                  disabled={claimedByOther}
-                                >
-                                  {labelName}
-                                  {hoodSuffix}
-                                  {claimedByOther ? " (Already linked)" : ""}
-                                </option>
-                              );
-                            })}
-                            <option value="__CREATE__">
-                              I&apos;m not on the sheet yet — add my row
-                            </option>
-                          </select>
-                          <ChevronDown className="w-4 h-4 text-stone-400 dark:text-zinc-500 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
-                        </div>
-                        <p className="text-[11px] text-stone-500 dark:text-zinc-400 mt-1.5 leading-normal">
-                          Syncs your workouts two-way with the crew Google Sheet
-                          and merges any reps already logged there.
-                        </p>
-                      </div>
-                    )}
                   </div>
+
+                  {sheetLinkError && (
+                    <div className="p-3 rounded-[11px] bg-rust/10 dark:bg-coral/15 text-rust dark:text-coral text-xs font-medium">
+                      {sheetLinkError}
+                    </div>
+                  )}
 
                   <div className="pt-2">
                     <button
@@ -522,7 +759,9 @@ export function OnboardingFlow() {
                       disabled={isSubmitting}
                       className="w-full py-4 rounded-full bg-rust dark:bg-volt hover:bg-rust-hover dark:hover:bg-volt-hover text-white dark:text-zinc-950 font-display font-semibold text-base tracking-tight shadow-lg shadow-rust/25 dark:shadow-volt/20 active:scale-[0.99] transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                     >
-                      <span>Start Legcember</span>
+                      <span>
+                        {isSubmitting ? "Setting Up…" : "Start Legcember"}
+                      </span>
                       <Check className="w-4 h-4 stroke-[2.5]" />
                     </button>
                   </div>
