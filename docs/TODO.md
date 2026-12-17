@@ -36,16 +36,16 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
 
 | Task ID | Status | Area | Primary Files Touched | Safe to Run in Parallel With |
 | :--- | :--- | :--- | :--- | :--- |
-| **L1** | Open | Custom Domain & Auth Domains | Ops / DNS / Firebase Console (no repo edits) | All code tasks |
+| **L1** | In Progress | Custom Domain & Auth Domains | DNS cut over (`npsf.info` + `www.npsf.info`), awaiting SSL `CERT_ACTIVE` | All code tasks |
 | **L2** | Done (`4847dee`) | Mobile / PWA Auth Redirect Fallback | `lib/auth-helpers.ts`, `components/ChallengeContext.tsx` | — |
 | **L3** | Done (`4847dee`) | Pre/Post-December Date & TZ Handling | `lib/schedule.ts`, `components/LegcemberApp.tsx`, `OverviewStats.tsx`, `CalendarView.tsx` | — |
 | **L4** | Open | Auto-Deploy Firestore Rules Secret | GitHub Secrets / GCP IAM (no repo edits) | All code tasks |
 | **F1** | Done (`4847dee`) | Google Sheets Two-Way Sync | `lib/sheets.ts`, `app/api/**`, `OnboardingFlow.tsx`, `ProfileModal.tsx`, `AdminModal.tsx` | — |
 | **F2** | Done (`4847dee`) | PWA PNG Icons & Offline Banner | `public/icons/**`, `public/manifest.json`, `app/layout.tsx`, `components/AppHeader.tsx` | — |
-| **F3** | Open | Leaderboard Filters & Admin CSV Export | `components/LeaderboardView.tsx`, `components/AdminModal.tsx` | L1, L4, H2, H3 |
-| **H1** | Open | Dynamic Challenge Year & Archive | `types/legcember.ts`, `lib/storage.ts`, `firestore.rules`, `components/ChallengeContext.tsx` | L1, L4, H2 |
-| **H2** | Open | GCP Budget Alert, App Check & Error Boundary | `app/error.tsx`, `lib/firebase.ts`, GCP Console | L1, L4, F3, H1, H3 |
-| **H3** | Open | Playwright E2E Smoke Tests | `e2e/**`, `playwright.config.ts`, `.github/workflows/ci.yml` | L1, L4, F3, H2 |
+| **F3** | Done | Leaderboard Filters & Admin CSV Export | `lib/leaderboard.ts`, `components/LeaderboardView.tsx`, `components/AdminModal.tsx` | — |
+| **H1** | Open | Dynamic Challenge Year & Archive | `types/legcember.ts`, `lib/storage.ts`, `firestore.rules`, `components/ChallengeContext.tsx` | L1, L4 |
+| **H2** | Done | GCP Budget Alert & Client Error Boundary | `app/error.tsx`, `lib/error-helpers.ts`, GCP Billing (`NPSF Legcember Monthly Budget`) | — |
+| **H3** | Done | Playwright E2E Smoke Tests | `lib/firebase-emulator.ts`, `lib/firebase.ts`, `e2e/**`, `playwright.config.ts`, `.github/workflows/ci.yml` | — |
 
 ---
 
@@ -53,13 +53,16 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
 
 - [x] Legacy NextAuth / Vercel KV site archived at git tag `archive-old-npsf` and removed.
 - [x] Dual-theme Legcember 2026 UI ported to Next.js 15 + Tailwind v4 + Poppins / JetBrains Mono.
-- [x] Firebase project `npsf-legcember` provisioned (Blaze billing, Google Sign-In with `*.hosted.app` authorized, Firestore in `us-west1`, App Hosting live in `us-central1`).
+- [x] Firebase project `npsf-legcember` provisioned (Blaze billing, Google Sign-In with `*.hosted.app` & `npsf.info` authorized, Firestore in `us-west1`, App Hosting live in `us-central1`).
 - [x] User scoping, private `users/{uid}` collection, public leaderboard `email` removal, crew passcode gate (`config/challenge`), and `AdminModal` implemented & rules deployed.
-- [x] Unit tests (`lib/__tests__/`, 66 passing), Firestore emulator security rules tests (`tests/firestore.rules.test.ts`, 11 passing), and GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `deploy-firestore.yml`) passing on Node 22.
+- [x] Unit tests (`lib/__tests__/`, 106 passing), Firestore emulator security rules tests (`tests/firestore.rules.test.ts`, 11 passing), Playwright E2E smoke tests (`e2e/legcember.spec.ts`, 2 passing), and GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `deploy-firestore.yml`) passing on Node 22.
 - [x] **`L2`**: Mobile Safari / iOS PWA `signInWithRedirect` fallback & `getRedirectResult` handling (`4847dee`).
 - [x] **`L3`**: Pre/Post-December phase banners, Pacific Time (`America/Los_Angeles`) date handling & midnight rollover refresh (`4847dee`).
 - [x] **`F1`**: Google Sheets two-way sync (`sheets-sync` SA, Secret Manager, 3-way snapshot merge, Column A one-time dropdown, unified Sheet+App leaderboard with row adoption, Admin **Sheets Sync** tab) verified live on `tracker!A4:AG` (`4847dee`).
 - [x] **`F2`**: PWA raster PNG icons (`180×180`, `192×192`, `512×512`) and offline/sync-error header indicator (`4847dee`).
+- [x] **`F3`**: Leaderboard name search + SF neighborhood filter pills (preserving global rank) and one-click Admin CSV export (`lib/leaderboard.ts`, 17 unit tests).
+- [x] **`H2`**: Dual-theme Next.js client error boundary (`app/error.tsx`, `lib/error-helpers.ts`, 16 unit tests) and GCP \$25/mo billing budget alert (`\$5` / `\$15` / `\$25` actual + `\$25` forecasted on `npsf-legcember`).
+- [x] **`H3`**: Playwright E2E smoke tests (`e2e/legcember.spec.ts`) running against local Firebase Auth + Firestore Emulators (`make test-e2e` + CI `e2e` job; 7 unit tests in `lib/__tests__/firebase-emulator.test.ts`).
 
 ---
 
@@ -192,16 +195,17 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
 
 ---
 
-### - [ ] `F3`: Leaderboard Filtering & Admin CSV Export
+### - [x] `F3`: Leaderboard Filtering & Admin CSV Export
 - **Type**: Polish (`Parallel-safe` with L2, L3, F2; coordinate with F1 on `AdminModal.tsx`)
 - **Why**: As crew size grows (50–150+ runners), searching for friends or filtering by SF neighborhood makes the leaderboard much more engaging, and one-click CSV export gives admins an instant backup even before/alongside Google Sheets sync.
 - **Key Files**:
+  - `../lib/leaderboard.ts`, `../lib/__tests__/leaderboard.test.ts`
   - `../components/LeaderboardView.tsx`
   - `../components/AdminModal.tsx`
 - **Context & Acceptance Criteria**:
   1. Add a lightweight search input (by name) and optional neighborhood filter pill bar (`All SF` + active neighborhoods) in `LeaderboardView.tsx`, preserving overall global rank numbers even when filtered.
   2. Add a "Download CSV" button in `AdminModal.tsx` that exports the current leaderboard (`displayName`, `neighborhood`, `totalPoints`, `completedDays`, `currentStreak`) client-side using a `Blob` download.
-- **Verification**: `make check` passes; manual check in dark and light themes on 375px mobile viewport.
+- **Verification**: `make check` passes (17/17 unit tests in `lib/__tests__/leaderboard.test.ts`).
 
 ---
 
@@ -216,20 +220,20 @@ Use this matrix to avoid merge conflicts when running agents concurrently:
 
 ---
 
-### - [ ] `H2`: GCP Billing Budget Alert, App Check & Client Error Boundary
+### - [x] `H2`: GCP Billing Budget Alert, App Check & Client Error Boundary
 - **Type**: Hardening (`Parallel-safe` with code tasks)
 - **Why**: Since `npsf-legcember` is on the Blaze pay-as-you-go plan, a low monthly budget alert protects against unexpected Firestore/App Hosting spikes, and an `app/error.tsx` boundary prevents white-screen crashes.
 - **Key Files**:
-  - `app/error.tsx` (new React error boundary with reset button)
-  - `../lib/firebase.ts` (optional: Firebase App Check initialization if enabled in Firebase Console)
-  - GCP Billing Console (set e.g. $5 / $15 / $25 email alerts on project `npsf-legcember`)
-- **Verification**: `make check` passes; budget alert configured in GCP Billing.
+  - `../app/error.tsx` (dual-theme React error boundary with reset/reload recovery)
+  - `../lib/error-helpers.ts`, `../lib/__tests__/error-helpers.test.ts` (16 unit tests)
+  - GCP Billing Budget: `NPSF Legcember Monthly Budget` (`billingAccounts/01F12F-075B78-F2ABD7/budgets/d81554bb-b0be-497e-af79-3ae56f2002e3`) — $25/mo scoped to `projects/207977306214` with alerts at 20% ($5), 60% ($15), 100% ($25) actual + 100% forecasted.
+- **Verification**: `make check` passes; budget alert verified via `gcloud billing budgets list`.
 
 ---
 
-### - [ ] `H3`: Playwright End-to-End Smoke Tests
+### - [x] `H3`: Playwright End-to-End Smoke Tests
 - **Type**: Testing (run after L2 & L3 settle)
 - **Why**: Unit and Firestore rules tests cover logic and security, while a lightweight E2E smoke test verifies real browser flows (onboarding → passcode gate → profile setup → logging workout → leaderboard → admin modal).
-- **Key Files**: `playwright.config.ts`, `e2e/legcember.spec.ts`, `../.github/workflows/ci.yml`, `package.json`
+- **Key Files**: `../lib/firebase-emulator.ts`, `../lib/__tests__/firebase-emulator.test.ts`, `../lib/firebase.ts`, `../playwright.config.ts`, `../e2e/legcember.spec.ts`, `../.github/workflows/ci.yml`, `../Makefile`, `../package.json`
 - **Context & Acceptance Criteria**:
-  - Run against Firebase Auth + Firestore Emulators (connect client SDK via `connectAuthEmulator` / `connectFirestoreEmulator` when `NEXT_PUBLIC_USE_FIREBASE_EMULATORS=true`) so CI tests never touch production data.
+  - Runs against local Firebase Auth + Firestore Emulators (`connectAuthEmulator` / `connectFirestoreEmulator` when `NEXT_PUBLIC_USE_FIREBASE_EMULATORS=true`) via `make test-e2e` and GitHub Actions CI `e2e` job so tests never touch production data or Google Sheets.

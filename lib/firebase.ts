@@ -1,6 +1,19 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, type Auth } from "firebase/auth";
-import { getFirestore, type Firestore } from "firebase/firestore";
+import {
+  connectAuthEmulator,
+  getAuth,
+  GoogleAuthProvider,
+  type Auth,
+} from "firebase/auth";
+import {
+  connectFirestoreEmulator,
+  getFirestore,
+  type Firestore,
+} from "firebase/firestore";
+import {
+  getFirebaseEmulatorConfig,
+  shouldUseFirebaseEmulators,
+} from "./firebase-emulator";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -23,6 +36,8 @@ export function isFirebaseConfigured(): boolean {
 let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;
+let authEmulatorConnected = false;
+let firestoreEmulatorConnected = false;
 
 export function getFirebaseApp(): FirebaseApp | null {
   if (!isFirebaseConfigured()) return null;
@@ -39,6 +54,11 @@ export function getFirebaseAuth(): Auth | null {
   if (!app) return null;
   if (!cachedAuth) {
     cachedAuth = getAuth(app);
+    if (shouldUseFirebaseEmulators() && !authEmulatorConnected) {
+      const { authUrl } = getFirebaseEmulatorConfig();
+      connectAuthEmulator(cachedAuth, authUrl, { disableWarnings: true });
+      authEmulatorConnected = true;
+    }
   }
   return cachedAuth;
 }
@@ -48,6 +68,11 @@ export function getFirebaseDb(): Firestore | null {
   if (!app) return null;
   if (!cachedDb) {
     cachedDb = getFirestore(app);
+    if (shouldUseFirebaseEmulators() && !firestoreEmulatorConnected) {
+      const { firestoreHost, firestorePort } = getFirebaseEmulatorConfig();
+      connectFirestoreEmulator(cachedDb, firestoreHost, firestorePort);
+      firestoreEmulatorConnected = true;
+    }
   }
   return cachedDb;
 }

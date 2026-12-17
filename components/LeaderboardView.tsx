@@ -1,7 +1,12 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ChevronDown, Crown, Flame, MapPin } from "lucide-react";
+import { Crown, Flame, Search, X } from "lucide-react";
+import {
+  filterLeaderboardEntries,
+  getNeighborhoodCounts,
+  rankLeaderboardEntries,
+} from "@/lib/leaderboard";
 import { getOrdinal } from "@/lib/schedule";
 import type { LeaderboardEntry } from "@/types/legcember";
 
@@ -10,21 +15,37 @@ interface LeaderboardViewProps {
 }
 
 export function LeaderboardView({ entries }: LeaderboardViewProps) {
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedNeighborhood, setSelectedNeighborhood] =
     useState<string>("ALL");
 
-  const availableNeighborhoods = useMemo(() => {
-    const unique = new Set<string>();
-    entries.forEach((e) => {
-      if (e.neighborhood) unique.add(e.neighborhood);
-    });
-    return Array.from(unique).sort((a, b) => a.localeCompare(b));
-  }, [entries]);
+  const rankedEntries = useMemo(
+    () => rankLeaderboardEntries(entries),
+    [entries]
+  );
 
-  const filteredEntries = useMemo(() => {
-    if (selectedNeighborhood === "ALL") return entries;
-    return entries.filter((e) => e.neighborhood === selectedNeighborhood);
-  }, [entries, selectedNeighborhood]);
+  const availableNeighborhoods = useMemo(
+    () => getNeighborhoodCounts(entries),
+    [entries]
+  );
+
+  const filteredEntries = useMemo(
+    () =>
+      filterLeaderboardEntries(rankedEntries, {
+        query: searchQuery,
+        neighborhood: selectedNeighborhood,
+      }),
+    [rankedEntries, searchQuery, selectedNeighborhood]
+  );
+
+  const trimmedQuery = searchQuery.trim();
+  const hasActiveFilters =
+    trimmedQuery.length > 0 || selectedNeighborhood !== "ALL";
+
+  const handleClearFilters = () => {
+    setSearchQuery("");
+    setSelectedNeighborhood("ALL");
+  };
 
   return (
     <section className="space-y-5">
@@ -38,50 +59,134 @@ export function LeaderboardView({ entries }: LeaderboardViewProps) {
         </p>
       </div>
 
-      {/* Neighborhood Filter */}
-      {availableNeighborhoods.length > 1 && (
-        <div className="relative">
-          <MapPin className="w-4 h-4 text-stone-400 dark:text-zinc-500 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <select
-            aria-label="Filter by SF Neighborhood"
-            value={selectedNeighborhood}
-            onChange={(e) => setSelectedNeighborhood(e.target.value)}
-            className="w-full pl-10 pr-9 py-2.5 rounded-[11px] bg-white dark:bg-carbon text-zinc-900 dark:text-white font-sans text-xs font-medium appearance-none shadow-sm dark:shadow-none focus:outline-none focus:ring-2 focus:ring-rust dark:focus:ring-volt cursor-pointer"
-          >
-            <option value="ALL">All Neighborhoods ({entries.length})</option>
-            {availableNeighborhoods.map((hood) => (
-              <option key={hood} value={hood}>
-                {hood}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="w-4 h-4 text-stone-400 dark:text-zinc-500 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+      {/* Search & Neighborhood Filters */}
+      {entries.length > 0 && (
+        <div className="space-y-2.5">
+          {/* Search Input */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-stone-400 dark:text-zinc-500 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search runners…"
+              aria-label="Search leaderboard by name"
+              className="w-full pl-10 pr-9 py-2.5 rounded-[11px] bg-white dark:bg-carbon text-zinc-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-zinc-500 font-sans text-sm font-medium shadow-sm dark:shadow-none focus:outline-none focus:ring-2 focus:ring-rust dark:focus:ring-volt transition"
+            />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
+                className="p-1 rounded-full text-stone-400 dark:text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-zinc-800 absolute right-2.5 top-1/2 -translate-y-1/2 transition cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Neighborhood Pill Bar */}
+          {availableNeighborhoods.length > 0 && (
+            <div
+              role="group"
+              aria-label="Filter by SF Neighborhood"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-1 px-1 py-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={selectedNeighborhood === "ALL"}
+                onClick={() => setSelectedNeighborhood("ALL")}
+                className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-sans text-xs font-medium transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-rust dark:focus-visible:ring-volt ${
+                  selectedNeighborhood === "ALL"
+                    ? "bg-rust text-white dark:bg-volt dark:text-zinc-950 shadow-sm"
+                    : "bg-white dark:bg-carbon text-stone-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white shadow-sm dark:shadow-none"
+                }`}
+              >
+                <span>All SF</span>
+                <span
+                  className={`font-mono text-[10px] font-semibold tabular-nums ${
+                    selectedNeighborhood === "ALL"
+                      ? "text-white/80 dark:text-zinc-950/70"
+                      : "text-stone-400 dark:text-zinc-500"
+                  }`}
+                >
+                  {entries.length}
+                </span>
+              </button>
+
+              {availableNeighborhoods.map(({ neighborhood, count }) => {
+                const isActive = selectedNeighborhood === neighborhood;
+                return (
+                  <button
+                    key={neighborhood}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setSelectedNeighborhood(neighborhood)}
+                    className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-sans text-xs font-medium transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-rust dark:focus-visible:ring-volt ${
+                      isActive
+                        ? "bg-rust text-white dark:bg-volt dark:text-zinc-950 shadow-sm"
+                        : "bg-white dark:bg-carbon text-stone-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white shadow-sm dark:shadow-none"
+                    }`}
+                  >
+                    <span>{neighborhood}</span>
+                    <span
+                      className={`font-mono text-[10px] font-semibold tabular-nums ${
+                        isActive
+                          ? "text-white/80 dark:text-zinc-950/70"
+                          : "text-stone-400 dark:text-zinc-500"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
       {/* Standings List */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between px-1">
-          <span className="font-sans text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <span className="font-sans text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400 truncate">
             {selectedNeighborhood === "ALL"
-              ? "OVERALL STANDINGS"
+              ? trimmedQuery
+                ? "SEARCH RESULTS"
+                : "OVERALL STANDINGS"
               : selectedNeighborhood.toUpperCase()}
           </span>
-          <span className="font-mono text-[10px] uppercase tracking-wider text-stone-400 dark:text-zinc-500">
+          <span className="font-mono text-[10px] uppercase tracking-wider text-stone-400 dark:text-zinc-500 shrink-0 tabular-nums">
             {filteredEntries.length}{" "}
             {filteredEntries.length === 1 ? "RUNNER" : "RUNNERS"}
           </span>
         </div>
 
         {filteredEntries.length === 0 ? (
-          <div className="p-6 rounded-[11px] bg-white dark:bg-carbon text-center text-xs text-stone-500 dark:text-zinc-400">
-            {entries.length === 0
-              ? "No crew standings yet — log today's workout to kick off the board!"
-              : "No participants in this neighborhood yet."}
+          <div className="p-6 rounded-[11px] bg-white dark:bg-carbon text-center space-y-3 shadow-sm dark:shadow-none">
+            <p className="text-xs text-stone-500 dark:text-zinc-400 leading-relaxed">
+              {entries.length === 0
+                ? "No crew standings yet — log today's workout to kick off the board!"
+                : trimmedQuery && selectedNeighborhood !== "ALL"
+                  ? `No runners matching "${trimmedQuery}" in ${selectedNeighborhood}.`
+                  : trimmedQuery
+                    ? `No runners matching "${trimmedQuery}".`
+                    : `No participants in ${selectedNeighborhood} yet.`}
+            </p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rust/10 dark:bg-volt/15 text-rust dark:text-volt font-sans text-xs font-semibold hover:opacity-85 transition cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Clear filters</span>
+              </button>
+            )}
           </div>
         ) : (
-          filteredEntries.map((entry, idx) => {
-            const rank = idx + 1;
+          filteredEntries.map((entry) => {
+            const rank = entry.globalRank;
             let badgeClass =
               "bg-stone-100 dark:bg-zinc-800/80 text-stone-600 dark:text-zinc-400";
             let pointsClass = "text-zinc-900 dark:text-white";

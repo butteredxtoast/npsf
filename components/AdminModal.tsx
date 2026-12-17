@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Check,
+  Download,
   FileSpreadsheet,
   KeyRound,
   RefreshCw,
@@ -12,6 +13,10 @@ import {
   Users,
   X,
 } from "lucide-react";
+import {
+  buildLeaderboardCsv,
+  getLeaderboardCsvFilename,
+} from "@/lib/leaderboard";
 import {
   fetchAllUserAccountsForAdmin,
   fetchJoinPasscodeForAdmin,
@@ -224,6 +229,25 @@ export function AdminModal({
     }
   };
 
+  const handleDownloadCsv = () => {
+    if (leaderboard.length === 0) return;
+    const csv = buildLeaderboardCsv(leaderboard);
+    const filename = getLeaderboardCsvFilename();
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      onNotify("Leaderboard CSV downloaded!");
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
+
   const accountByUid = new Map(accounts.map((a) => [a.uid, a]));
   const leaderboardByUid = new Map(leaderboard.map((e) => [e.userId, e]));
   const linkedRosterRows = sheetRoster.filter(
@@ -311,6 +335,20 @@ export function AdminModal({
           </div>
         ) : tab === "crew" ? (
           <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 pb-0.5">
+              <span className="font-sans text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400">
+                Crew Standings ({leaderboard.length})
+              </span>
+              <button
+                type="button"
+                disabled={leaderboard.length === 0}
+                onClick={handleDownloadCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-alabaster dark:bg-asphalt text-zinc-900 dark:text-white hover:bg-stone-200/70 dark:hover:bg-zinc-800 font-sans text-xs font-semibold transition disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
+              >
+                <Download className="w-3.5 h-3.5 text-teal dark:text-volt" />
+                <span>Download CSV</span>
+              </button>
+            </div>
             {leaderboard.length === 0 ? (
               <p className="text-xs text-stone-500 dark:text-zinc-400 text-center py-6">
                 No participants registered yet.
